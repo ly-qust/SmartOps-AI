@@ -1,0 +1,57 @@
+# SmartOps AI
+
+SmartOps AI 是自主研发、面向个人开发者、运维初学者和小团队的 Linux 智能运维产品，目标是支持真实部署、长期维护和开源发布。从真实监控起步，逐步把服务告警、基于证据的诊断、资源预测和审批式自动化接入同一套权限与审计体系。
+
+**M1.3 已打通独立 Ubuntu 虚拟机到 Windows 的监控链路，等待作者验收。** 真实 Agent 经临时 SSH 反向转发和 HTTPS 上报至 FastAPI。开发机通过 MySQL 8.4 与 Vue 监控台读取同一批数据。WSL2 与 VM 数据分开登记，未启用长期采集，未进入 M1.4。
+
+**完整产品评审**　[需求分析与系统设计](docs/PRD.md) 覆盖 [16 个功能模块](docs/PRD.md#p2)、[架构与设计理由](docs/PRD.md#p33)、[自然语言诊断实例](docs/PRD.md#p35)、[成熟工具整合边界](docs/PRD.md#p38)、[阶段对照](docs/PRD.md#p39) 和 [AI-0 阶段出口](docs/PRD.md#p40)。文中的目标能力与 [现有实现](docs/PRD.md#p31) 分开说明。
+
+[评审修订稿 02](docs/PRD.md#p1) 附 [逐条意见处置表](docs/reviews/PRD-02.md)，区分现有实测、近期承诺草案和长期候选。M2 先验网站故障与邮件，再用单源日志和四个工具评估只读 AI-0。首轮止于人工决定，不依赖应用内变更。可用浏览器本地打开 [离线交互版](output/SmartOps-AI-Requirements.html)，或阅读 [40 页 PDF](output/pdf/SmartOps-AI-Product-Requirements.pdf)。两份均为本次快照，后续需求以 `docs/PRD.md` 为准。
+
+[近期开发规划](docs/PLAN.md) 补充首次私有试用建议。当前保持教学模式，从 [作者学习进度](docs/learning/PROGRESS.md#current) 继续上次实验。查看 [M1.3 独立审查](docs/reviews/M1.3.md) 了解短测能证明什么、队列、交付、[数据库并发幂等](docs/TESTING.md#mysql-concurrency) 、[故障恢复](docs/TESTING.md#mysql-recovery) 和 [撤销竞争](docs/TESTING.md#revoke-race) 的验证范围和待验证项。Agent `--run` 现在仅在至少采到一批且全部确认、没有致命错误时返回 0。自动化调用请核对 [退出码和汇总](docs/CONTRACTS.md#agent-delivery)。
+
+[交付报告和截图索引](docs/M1.3-REPORT.md) · [专项学习手册](docs/learning/M1.3.md) · [复现实验](docs/LABS.md) · [网络与权限前提](docs/DEPLOYMENT.md)
+
+12 月 18 日独立虚拟机限时采集已结束。44 个批次和根盘段保留，临时 VM 凭证已撤销，控制台会显示未知状态。没有默认登录密码。核对本机归档可运行 `uv --directory backend run --locked --offline python -m tests.verify_vm`。
+
+## 快速验证
+
+Windows PowerShell 在项目根执行以下只读检查。原端口已经切换到新版，迁移应为 `0002_monitor`。若 Docker Desktop 尚未启动或项目容器未运行，参考 [双端部署](docs/DEPLOYMENT.md) 和 [L3](docs/LABS.md) 先核对依赖。已有数据卷无需重新初始化。
+
+```powershell
+docker compose ps
+uv --directory backend run --locked alembic current
+uv --directory backend run --locked python ../deploy/check_tls.py
+```
+
+新版开发地址为 [监控台](https://127.0.0.1:15173/) 和 [系统状态](https://127.0.0.1:15173/#/status)。没有默认密码，由操作者在本机交互建立管理员。浏览器默认不信任本项目 CA，未改动系统信任库。可直接用上面的命令验证，或按手册在单独的测试配置中信任项目公有 CA。不要忽略浏览器证书错误。
+
+## 从哪里开始
+
+1. 读 [完整产品需求](docs/PRD.md) 和 [阶段验收](docs/ROADMAP.md)，了解用户场景、实际交付边界和复验方法。
+2. 沿 [架构图](docs/ARCHITECTURE.md) 追踪一次采样，再对照 [指标定义](docs/METRICS.md) 和 [数据库与 API 草案](docs/CONTRACTS.md)。
+3. 打开 [实验手册](docs/LABS.md)，在 PowerShell 跑 L0。当前机器已有 uv 管理的 Python 3.12，实验只读本机磁盘用量，无需 Docker、安装依赖或连接数据库。
+4. 查看 [实际检查和测试记录](docs/TESTING.md) 与 [任务清单](docs/TASKS.md)。开发端口仅使用回环 13306、18000、15173。
+
+## 继续阅读
+
+| 关心的问题 | 入口 |
+| --- | --- |
+| 借鉴了哪些交互和架构，哪些不能直接复用 | [产品调研与来源](docs/RESEARCH.md) |
+| 为什么采用这套技术，何时重新评估 | [架构决策](docs/DECISIONS.md) |
+| 谁能访问主机，哪些动作永远不能交给模型 | [安全边界](docs/SECURITY.md) |
+| 如何隔离现有容器、准备 Linux 实验与私有部署 | [环境与部署方案](docs/DEPLOYMENT.md) |
+| 怎样独立排障和讲解项目 | [学习指南](docs/LEARNING.md) · [面试题](docs/INTERVIEW.md) |
+| 如何参与开发 | [AGENTS.md](AGENTS.md) |
+
+## 目录演进
+
+M0 保留根文档与 `docs/`。M1.1 提前建立 `experiments/`，因为 Linux 参考实现和独立归档应可复现且不依赖 Agent。M1.2 初始化本地 Git，未提交或推送。项目分发许可证待作者选择。
+
+| 首次需要时 | 计划建立的内容 |
+| --- | --- |
+| M1 | 已有 `backend/`、`agent/`、`frontend/`、`deploy/`、`.env.example`、`compose.yaml` 和三个锁文件。现有测试随模块保存，跨模块场景扩展后再独立建 `tests/`，调度入口待开发 |
+| M5 | 在 `experiments/` 增加预测实验、配置和结果说明，原始私有数据不入 Git |
+| M8 | `.github/workflows/` 发布前检查，完善镜像、Nginx、升级、备份与恢复手册 |
+
+Python 项目通过各自的 `uv.lock`、前端通过 `package-lock.json` 冻结安装。`.local/` 含本机凭据、归档和开发运行时，禁止分享或提交。

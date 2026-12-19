@@ -1,0 +1,35 @@
+{
+  "name": "smartops-console",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24.24.0 <25",
+    "npm": ">=11 <12"
+  },
+  "packageManager": "npm@11.21.3",
+  "scripts": {
+    "dev": "vite --config vite.monitor.ts",
+    "test": "vitest run tests/",
+    "test:e2e": "playwright test e2e --workers=1",
+    "build": "vue-tsc --noEmit && vite build"
+  },
+  "dependencies": {
+    "@element-plus/icons-vue": "2.3.2",
+    "echarts": "6.1.0",
+    "element-plus": "2.14.9",
+    "pinia": "3.0.4",
+    "vue": "3.5.47",
+    "vue-router": "4.6.5"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "@types/node": "^24.0.0",
+    "@vitejs/plugin-vue": "6.1.1",
+    "jsdom": "31.3.0",
+    "typescript": "~6.0.0",
+    "vite": "8.4.4",
+    "vitest": "5.1.2",
+    "vue-tsc": "3.4.2"
+  }
+}

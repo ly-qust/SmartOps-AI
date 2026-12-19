@@ -1,0 +1,56 @@
+:root {
+  font-family: Inter, "Segoe UI", "Microsoft YaHei", sans-serif;
+  background: #f4f7fa;
+  color: #162c40;
+  font-synthesis: none;
+  --line: #e3ebf0;
+}
+* { box-sizing: border-box }
+body, h1, h2, h3, p { margin: 0 }
+.wrap { width: min(920px, 92%); margin: auto }
+header { background: #102437; color: white }
+.bar, .heading, button, .summary, .item { display: flex; align-items: center }
+.bar { gap: 12px; height: 68px; font-size: 20px; letter-spacing: -.4px }
+.bar span { color: #44dfbd }
+small { margin-left: auto; border: 1px solid #47596b; color: #c9dbe9; font-size: 13px; padding: 4px 10px; border-radius: 6px }
+.heading { margin: 42px 0 20px; justify-content: space-between }
+h1 { font-size: 27px }
+button { gap: 9px; border: none; color: white; background: #1660d2; padding: 11px 17px; border-radius: 8px; font-size: 14px; cursor: pointer }
+button:hover { background: #114cac }
+button:disabled { opacity: .66; cursor: progress }
+.panel { background: white; border: 1px solid #dfe7ef; border-radius: 16px; box-shadow: 0 4px 10px #183b5c05; overflow: hidden }
+.summary { padding: 30px; gap: 20px; background: linear-gradient(105deg, #eff7ff, white) }
+.summary.ok { background: linear-gradient(105deg, #e2f8f2, #f8fdfc) }
+.summary.error { background: #fff4ec }
+.ring { width: 72px; flex-shrink: 0; font-size: 18px; font-weight: 650 }
+.ok { color: #087764 }
+.waiting { color: #385f92 }
+.error, .unavailable { color: #b84419 }
+h2 { font-size: 20px }
+h3 { font-size: 16px }
+p { color: #586e81; font-size: 14px; line-height: 1.7 }
+h3 + p, h2 + p { margin-top: 5px }
+.item { border-top: 1px solid var(--line); padding: 23px 30px; gap: 18px }
+.item div { flex: 1 }
+code { color: #51657a; font-size: 13px; background: #f4f7fa; padding: 6px 10px; border-radius: 6px }
+b { min-width: 100px; text-align: right; font-size: 14px }
+b::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 100%; background: currentColor; margin-right: 8px }
+.history { margin: 32px 0 16px }
+.history h2 { font-size: 18px }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 14px }
+th, td, .empty { text-align: left; padding: 16px 30px; width: 33.33% }
+th { background: #f9fbfd; color: #526579; font-weight: 500 }
+td { border-top: 1px solid var(--line) }
+footer { margin: 24px 0; font-size: 13px; color: #60778a }
+@media (max-width: 620px) {
+  .heading { margin: 24px 0 14px }
+  h1 { font-size: 23px }
+  .summary, .item { padding: 18px; gap: 12px }
+  .ring { width: 54px }
+  h2 { font-size: 17px }
+  .item { flex-wrap: wrap }
+  code { order: 3; font-size: 12px }
+  .item div { min-width: 60% }
+  b { min-width: 76px }
+  th, td { padding: 14px 10px; font-size: 13px }
+}

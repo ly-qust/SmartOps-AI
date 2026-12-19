@@ -1,0 +1,24 @@
+[project]
+name = "smartops-backend"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "fastapi>=0.120,<1",
+  "uvicorn>=0.36,<1",
+  "pydantic>=2.10,<3",
+  "sqlalchemy>=2.0.40,<2.1",
+  "alembic>=1.16,<2",
+  "pymysql[rsa]>=1.1.1,<2",
+  "argon2-cffi>=25.1,<26",
+]
+
+[dependency-groups]
+dev = ["pytest>=8,<10", "httpx>=0.28,<1", "cryptography>=45"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[[tool.uv.index]]
+url = "https://pypi.org/simple"
+default = true

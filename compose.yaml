@@ -1,0 +1,50 @@
+name: smartops-dev
+services:
+  mysql:
+    image: mysql:8.4@sha256:43bd9764df60666fb2ba2cf8217dd17b3d2414c150005d2fdd07a0cd73d3b7f5
+    environment:
+      MYSQL_DATABASE: smartops_dev
+      MYSQL_USER: smartops_migrate
+      MYSQL_PASSWORD_FILE: /run/secrets/migration_password
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/root_password
+      MYSQL_ROOT_HOST: localhost
+      TZ: UTC
+    command: ["--default-time-zone=+00:00", "--local-infile=OFF"]
+    ports:
+      - "127.0.0.1:13306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - type: bind
+        source: ./.local/db/bootstrap.sql
+        target: /docker-entrypoint-initdb.d/01-smartops.sql
+        read_only: true
+        bind:
+          create_host_path: false
+    secrets:
+      - root_password
+      - migration_password
+      - probe_config
+    mem_limit: ${SMARTOPS_MYSQL_MEMORY:-768m}
+    healthcheck:
+      # Desktop bind mounts can look world-writable to MySQL. Use a private copy.
+      test:
+        - CMD-SHELL
+        - >-
+          umask 077 &&
+          cat /run/secrets/probe_config > /var/run/mysqld/smartops-probe.cnf &&
+          mysql --defaults-extra-file=/var/run/mysqld/smartops-probe.cnf
+          --protocol=TCP -h127.0.0.1 -Dsmartops_dev
+          -e 'SELECT 1 FROM dev_identity LIMIT 1'
+      interval: 5s
+      timeout: 4s
+      retries: 12
+      start_period: 35s
+secrets:
+  root_password:
+    file: ./.local/db/root_password
+  migration_password:
+    file: ./.local/db/migration_password
+  probe_config:
+    file: ./.local/db/probe.cnf
+volumes:
+  mysql_data: {}

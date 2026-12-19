@@ -1,0 +1,37 @@
+# Private data and local toolchains
+.local/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.crt
+*.cnf
+*.log
+*.sql.gz
+*.sqlite*
+*.jsonl
+identity.json
+identity.tmp
+lab-admin.json
+**/secrets/
+**/data/
+
+# Package outputs
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+*.egg-info/
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.playwright/
+test-results/
+.vscode/
+.idea/
+.DS_Store
