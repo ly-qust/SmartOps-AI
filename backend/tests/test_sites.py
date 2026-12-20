@@ -209,7 +209,8 @@ async def scenario(engine,session,patch,web,mail):
         assert checks[0]["final_request_id"]==web.ids[1]
         assert len((await op.get(f"alerts/{aid}")).json()["events"])==5
         assert (await api.put(f"probes/{pid}/mail",json={"route":"bad"})).status_code==422
-        assert (await api.get("probes")).json()["items"][0]["route"]=="inbox"
+        plans=(await api.get("probes")).raise_for_status().json()["items"]
+        assert next(p for p in plans if p["id"]==pid)["route"]=="inbox"
         # 精确截止仍判定，D+I 仅记历史。后续调度缺口不能触发恢复。
         now=start+timedelta(seconds=309)
         worker.claim(pk)

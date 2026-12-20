@@ -9,7 +9,7 @@ PRIVATE = Path(__file__).resolve().parents[2] / ".local"
 DB_DIR = PRIVATE / "db"
 DB_PORT = 13306
 DATABASE = "smartops_dev"
-SCHEMA_HEAD = "0005_sites"
+SCHEMA_HEAD = "0006_log_reads"
 
 
 class WrongInstance(RuntimeError):
@@ -56,4 +56,6 @@ def check_ready() -> bool:
         version = connection.scalar(text("SELECT version_num FROM alembic_version"))
         connection.execute(text("SELECT archive_id FROM research_archives LIMIT 0"))
         connection.execute(text("SELECT batch_id, received_at FROM metric_snapshots LIMIT 0"))
+        if version == SCHEMA_HEAD:
+            connection.execute(text("SELECT check_id,scope,outcome FROM log_reads LIMIT 0"))
         return version == SCHEMA_HEAD

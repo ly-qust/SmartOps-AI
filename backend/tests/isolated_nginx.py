@@ -27,7 +27,7 @@ ROOT = database.PRIVATE.parent
 
 
 @contextmanager
-def proxy(folder, target):
+def proxy(folder, target, fault_port=None):
     # 数字地址来自已批准的出口配置，禁止把任意 URL 拼进 Nginx 指令。
     ip = ipaddress.IPv4Address(target.host)
     assert target.scheme == 'http' and target.path == '/' and target.ips == [str(ip)]
@@ -40,16 +40,27 @@ def proxy(folder, target):
     (folder/'logs').mkdir()
     (folder/'temp').mkdir()
     marker = folder/'maintenance'
+    if fault_port:
+        # 真实 503 来自回环上游；第二次检查故意不记录请求标识。
+        log = """log_format receipt '$msec entry $proof_id $status $upstream_status';
+    access_log logs/access.log receipt;"""
+        route = f"""set $proof_id '-';
+            if ($http_x_request_id ~ "^[a-f0-9-]{{36}}$") {{ set $proof_id $http_x_request_id; }}
+            if (-f anonymous) {{ set $proof_id '-'; }}
+            if (-f maintenance) {{ proxy_pass http://127.0.0.1:{int(fault_port)}; }}"""
+    else:
+        log = """log_format receipt '$status $upstream_status $http_x_request_id';
+    access_log logs/receipt.log receipt;"""
+        route = "if (-f maintenance) { return 503; }"
     (folder/'nginx.conf').write_text(f"""
 worker_processes 1;
 events {{ worker_connections 32; }}
 http {{
-    log_format receipt '$status $upstream_status $http_x_request_id';
-    access_log logs/receipt.log receipt;
+    {log}
     server {{
         listen 127.0.0.1:{port};
         location = / {{
-            if (-f maintenance) {{ return 503; }}
+            {route}
             proxy_connect_timeout 2s;
             proxy_read_timeout 2s;
             proxy_pass http://{ip}:80;
@@ -97,7 +108,8 @@ def test_nginx(isolated_mysql, monkeypatch):
         check_receipts(isolated_mysql, smtp.messages, folder/'logs/receipt.log')
 
 
-def run_browser(monkeypatch, marker):
+@contextmanager
+def api_server(monkeypatch):
     tls = database.PRIVATE/'tls'
     frontend = ROOT/'frontend'
     monkeypatch.setattr(app.router,'routes',app.router.routes.copy())
@@ -123,20 +135,25 @@ def run_browser(monkeypatch, marker):
                     break
                 time.sleep(.08)
             assert api.started
-            import ssl
-            with httpx.Client(base_url=url+'/api/v1/',verify=ssl.create_default_context(cafile=str(tls/'ca.pem')),
-                              trust_env=False,headers={'Origin':url}) as web:
-                login = web.post('session',json=account).raise_for_status().json()
-                web.headers['X-CSRF-Token'] = login['csrf']
-                web.post('probes',json=dict(name='Nginx 入口演练',endpoint='nginx',route='inbox',
-                         rule=dict(interval_s=30))).raise_for_status()
-                web.delete('session').raise_for_status()
-            asyncio.run(exercise(frontend,dict(account,url=url,marker=str(marker))))
+            yield url,account
         finally:
             ORIGINS.discard(url)
             api.should_exit = True
             thread.join(15)
             assert not thread.is_alive()
+
+
+def run_browser(monkeypatch, marker):
+    import ssl
+    with api_server(monkeypatch) as (url,account):
+        context=ssl.create_default_context(cafile=str(database.PRIVATE/'tls/ca.pem'))
+        with httpx.Client(base_url=url+'/api/v1/',verify=context,trust_env=False,headers={'Origin':url}) as web:
+            login = web.post('session',json=account).raise_for_status().json()
+            web.headers['X-CSRF-Token'] = login['csrf']
+            web.post('probes',json=dict(name='Nginx 入口演练',endpoint='nginx',route='inbox',
+                     rule=dict(interval_s=30))).raise_for_status()
+            web.delete('session').raise_for_status()
+        asyncio.run(exercise(ROOT/'frontend',dict(account,url=url,marker=str(marker))))
 
 
 async def exercise(frontend, data):

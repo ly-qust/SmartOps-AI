@@ -9,7 +9,7 @@ from pydantic import Field,model_validator
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from . import egress
+from . import egress, log_reads
 from .contracts import Contract
 from .management import DB,Admin
 from .queries import HOSTS,access,host_info
@@ -216,8 +216,19 @@ def bounds(start,end):
 def checks(pid:UUID,db:DB,user:User,start:datetime|None=None,end:datetime|None=None):
     p = visible(db,user,pid)
     begin,stop = bounds(start,end)
-    rows = db.execute(text("""SELECT * FROM site_checks WHERE probe_id=:pk AND scheduled_at>=:begin
-        AND scheduled_at<:stop ORDER BY scheduled_at,id LIMIT 1000"""),
+    # 故障记录覆盖首次异常至确认恢复，按同一计划、同版规则的时隙关联。
+    # 窗口内的其他检查仍可回看，但不得借当前页面的事件号给它们贴标签。
+    rows = db.execute(text("""SELECT c.*, a.id AS incident_id,
+        CASE WHEN c.scheduled_at=a.fired_at THEN 'fired'
+             WHEN c.scheduled_at=a.recovered_at THEN 'recovered'
+             WHEN c.scheduled_at=a.first_at THEN 'first'
+             WHEN c.scheduled_at=a.good_at THEN 'good'
+             WHEN a.id IS NOT NULL THEN 'during' END AS phase
+        FROM site_checks c LEFT JOIN alerts a ON c.probe_id=a.probe_id
+          AND c.rule_version=a.rule_version AND c.scheduled_at>=a.first_at
+          AND (a.recovered_at IS NULL OR c.scheduled_at<=a.recovered_at)
+        WHERE c.probe_id=:pk AND c.scheduled_at>=:begin
+        AND c.scheduled_at<:stop ORDER BY c.scheduled_at,c.id LIMIT 1000"""),
         dict(pk=p.id,begin=begin,stop=stop)).mappings().all()
     # 跨窗口的压缩缺口单独提示。相邻窗口合并时同一检查 ID 不会重复计入。
     prior = one(db,"""SELECT scheduled_at,gap_count,period_s FROM site_checks
@@ -228,13 +239,16 @@ def checks(pid:UUID,db:DB,user:User,start:datetime|None=None,end:datetime|None=N
         last = prior.scheduled_at+timedelta(seconds=(prior.gap_count-1)*prior.period_s)
         if last>=begin:
             gap_until=stamp(last)
+    source,refs = log_reads.history(db,user,p.id,begin,stop)
     items = [dict(id=r.id,scheduled_at=stamp(r.scheduled_at),deadline=stamp(r.deadline),
                   received_at=stamp(r.received_at),decision=r.decision,reason=r.reason,late=r.late,
                   gap_count=r.gap_count,version=r.rule_version,attempts=json.loads(r.attempts or "[]"),
-                  final_request_id=r.final_request_id,upstream_status=r.upstream_status) for r in rows]
+                  incident_id=r.incident_id,phase=r.phase,
+                  final_request_id=r.final_request_id,log_ref=refs[r.id].id if r.id in refs else None,
+                  upstream_status=refs[r.id].upstream if r.id in refs else None) for r in rows]
     hosts = db.execute(text(HOSTS+""" AND h.id IN
         (SELECT host_id FROM probe_hosts WHERE probe_id=:pk)"""),dict(pk=p.id,**access(user))).mappings()
-    return dict(start=stamp(begin),end=stamp(stop),gap_until=gap_until,items=items,hosts=[host_info(h,utc()) for h in hosts])
+    return dict(source=source,start=stamp(begin),end=stamp(stop),gap_until=gap_until,items=items,hosts=[host_info(h,utc()) for h in hosts])
 
 
 @router.get("/alerts")

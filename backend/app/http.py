@@ -38,7 +38,8 @@ async def guard(request: Request, call_next):
         hits.append(now)
         if request.method in ("POST", "PUT", "PATCH"):
             size = request.headers.get("content-length", "")
-            if not size.isdigit() or len(size)>8 or int(size)>MAX_BODY:
+            limit = 65536 if request.url.path.startswith("/api/v1/agent/read-requests/") else MAX_BODY
+            if not size.isdigit() or len(size)>8 or int(size)>limit:
                 return error(request, 413, "size_limit")
             if int(size) and request.headers.get("content-type", "").split(";")[0] != "application/json":
                 return error(request, 415, "json_required")
