@@ -32,7 +32,8 @@ def admin_session(isolated_mysql):
         engine.dispose()
 
     async def login():
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+        # 将共享管理员夹具作为独立测试客户端，不与普通登录用例共用源地址限流桶。
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app,client=("127.0.0.11",4321)),
                                      base_url="https://localhost/api/v1/",
                                      headers={"Origin": "https://127.0.0.1:15173"}) as client:
             await sign_in(client, account)

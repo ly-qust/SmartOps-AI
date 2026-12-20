@@ -2,6 +2,7 @@
 # 阅读路线：main() 按模式分流。自检与本地采样不连接平台。
 # 上报路径：main() → transport.launch() → Reporter.run()，线程在 run() 中启动。
 import argparse
+import getpass
 import json
 import sys
 import logging
@@ -49,6 +50,7 @@ def main():
     parser.add_argument("--ca")
     parser.add_argument("--url")
     parser.add_argument("--enroll-stdin", action="store_true")
+    parser.add_argument("--rotate-stdin", action="store_true", help="rotate existing identity before run")
     args = parser.parse_args()
     if not args.check and not sys.platform.startswith("linux"):
         parser.error("Linux required")
@@ -71,9 +73,21 @@ def main():
         logging.basicConfig(level=logging.WARNING)
         logging.getLogger("smartops.agent").setLevel(logging.INFO)
         # 首次注册可从标准输入读取一次性凭证，避免把凭证值暴露在命令行参数中。
-        ticket = sys.stdin.readline().strip() if args.enroll_stdin else None
+        if args.enroll_stdin and args.rotate_stdin:
+            parser.error("choose enrollment or rotation")
+        ticket = rotation = None
+        if args.rotate_stdin or args.enroll_stdin:
+            # 管道保持无人值守兼容，直接从终端输入时不回显一次性码。
+            secret = (getpass.getpass("One-time code: ") if sys.stdin.isatty()
+                      else sys.stdin.readline()).strip()
+            if not secret:
+                parser.error("missing ticket")
+            if args.rotate_stdin:
+                rotation = secret
+            else:
+                ticket = secret
         try:
-            return launch(args.state_dir, args.url, args.ca, ticket, args.duration)
+            return launch(args.state_dir, args.url, args.ca, ticket, args.duration, rotation)
         except Exception as exc:
             logging.error("Agent could not run (%s). Check TLS, identity and storage.", type(exc).__name__)
             return 1

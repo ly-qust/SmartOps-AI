@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .contracts import Host, Login, Registration
-from .security import (COOKIE, ORIGINS, PASSWORDS, admin, audit, bearer, csrf_token,
+from .security import (COOKIE, ORIGINS, PASSWORDS, ROLES, admin, audit, bearer, csrf_token,
                        db_session, digest, fail, issue, new_id, one, reject, session_user,
                        stamp, utc)
 
@@ -26,7 +26,12 @@ def login(data: Login, request: Request, response: Response, db: Session = Depen
         PASSWORDS.verify(user.password_hash if user else dummy, data.password.get_secret_value())
     except VerificationError:
         reject(db, request, 401, "invalid_login")
-    if not user:
+    if not user or user.role not in ROLES:
+        reject(db, request, 401, "invalid_login")
+    # 耗时的密码验证不占行锁。成功后再确认身份，避免并发停用后创建旧会话。
+    if not one(db, """SELECT id FROM users WHERE id=:pk AND disabled_at IS NULL
+               AND role=:role AND password_hash=:pwd FOR SHARE""",
+               pk=user.id, role=user.role, pwd=user.password_hash):
         reject(db, request, 401, "invalid_login")
     raw, now = issue(), utc()
     db.execute(text("""INSERT INTO sessions
@@ -36,12 +41,12 @@ def login(data: Login, request: Request, response: Response, db: Session = Depen
     audit(db, request, "login", user.id)
     db.commit()
     response.set_cookie(COOKIE, raw, max_age=28800, httponly=True, secure=True, samesite="strict")
-    return dict(login=user.login, role=user.role, csrf=csrf_token(raw))
+    return dict(login=user.login, role=user.role, csrf=csrf_token(raw), sites=True)
 
 
 @router.get("/session")
 def current(request: Request, user=Depends(session_user)):
-    return dict(login=user.login, role=user.role, csrf=csrf_token(request.cookies[COOKIE]))
+    return dict(login=user.login, role=user.role, csrf=csrf_token(request.cookies[COOKIE]), sites=True)
 
 
 @router.delete("/session", status_code=204)
@@ -70,7 +75,7 @@ def create_host(data: Host, request: Request, db: Session = Depends(db_session),
 
 @router.post("/hosts/{host_id}/enrollments", status_code=201)
 def enrollment(host_id: UUID, request: Request, db: Session = Depends(db_session), user=Depends(admin)):
-    host = one(db, "SELECT * FROM hosts WHERE public_id=:pid FOR UPDATE", pid=str(host_id))
+    host = one(db, "SELECT * FROM hosts WHERE public_id=:pid AND archived_at IS NULL FOR UPDATE", pid=str(host_id))
     if not host:
         reject(db, request, 404, "not_found", user.id)
     if host.active_agent_id:
@@ -93,7 +98,7 @@ def register(data: Registration, request: Request, db: Session = Depends(db_sess
     key = digest(bearer(request, "Enrollment"))
     host = one(db, """SELECT id,interval_s,scope FROM hosts WHERE id=(
         SELECT host_id FROM enrollments WHERE secret_digest=:key
-        ) AND active_agent_id IS NULL FOR UPDATE""", key=key)
+        ) AND active_agent_id IS NULL AND archived_at IS NULL FOR UPDATE""", key=key)
     if not host:
         reject(db, request, 401, "invalid_enrollment", kind="agent")
     ticket = one(db, """SELECT id,expires_at FROM enrollments

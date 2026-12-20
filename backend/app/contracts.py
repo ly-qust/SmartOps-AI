@@ -1,4 +1,5 @@
 from datetime import timedelta
+from ipaddress import IPv4Address
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -107,7 +108,49 @@ class Device(Contract):
         return self
 
 
+class Block(Contract):
+    read_bytes: Value | None
+    write_bytes: Value | None
+    read_count: Value | None
+    write_count: Value | None
+    read_ms: Value | None
+    write_ms: Value | None
+
+
+class Mount(Contract):
+    total: Count
+    used: Count
+    free: Count
+    pct: Percent
+
+    @model_validator(mode="after")
+    def capacities(self):
+        if self.used+self.free > self.total:
+            raise ValueError("mount capacity mismatch")
+        return self
+
+
+DeviceName = Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[\w./:@-]+$")]
+
+
+class Details(Contract):
+    quality: dict[Literal["cores","blocks","ipv4","cached_bytes","processes","connections",
+                          "/home","/var","/boot","/data"], Quality | Literal["truncated"]] | None = None
+    cores: list[Percent | None] = Field(max_length=1024)
+    blocks: dict[DeviceName, Block] = Field(max_length=256)
+    mounts: dict[Literal["/home", "/var", "/boot", "/data"], Mount]
+    ipv4: dict[DeviceName, IPv4Address] = Field(max_length=512)
+    processes: Count | None
+    connections: Count | None
+    cached_bytes: Count | None
+    user_s: Value | None
+    system_s: Value | None
+    user_pct: Percent | None
+    system_pct: Percent | None
+
+
 class Snapshot(Contract):
+    details: Details | None = None
     schema_version: Literal[1]
     batch_id: UUID
     sampled_at: AwareDatetime

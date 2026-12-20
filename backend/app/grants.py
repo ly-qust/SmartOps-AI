@@ -1,12 +1,13 @@
-"""Apply only the M1.3 DML grants inside the dedicated development container."""
+"""Apply application DML grants inside the dedicated development container only."""
 import subprocess
 
 from sqlalchemy import text
 
 from .database import PRIVATE, SCHEMA_HEAD, app_engine, verify_instance
 
-INSERT_ONLY = ("audit_events", "metric_snapshots", "metric_devices", "research_archives")
-MUTABLE = ("sessions", "hosts", "enrollments", "agents", "agent_credentials", "archive_queue")
+INSERT_ONLY = ("audit_events", "metric_snapshots", "metric_devices", "research_archives", "probe_hosts", "alert_events")
+MUTABLE = ("sessions", "hosts", "enrollments", "agents", "agent_credentials", "archive_queue", "host_grants", "users",
+           "probes", "probe_grants", "site_checks", "alerts", "notification_outbox")
 
 
 def main():

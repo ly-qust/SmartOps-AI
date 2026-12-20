@@ -3,7 +3,9 @@ import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch 
 import { useRoute, useRouter } from 'vue-router'
 import { Cpu, Coin, DataLine, Refresh, Plus, Upload, Download, Monitor, Timer } from '@element-plus/icons-vue'
 import { ElDialog, ElMessageBox } from 'element-plus'
-import { ApiError, useSession, statuses, capacity, percent, rate, time, type Host, type Point } from './api'
+import { ApiError, useSession, statuses, capacity, percent, rate, time, type Host, type Point, type Identity } from './api'
+import Asset from './Asset.vue'
+import Fleet from './Fleet.vue'
 const Trend = defineAsyncComponent(() => import('./Trend.vue'))
 
 const auth = useSession(), route = useRoute(), router = useRouter()
@@ -12,6 +14,12 @@ const overview = ref({total:0,online:0,offline:0,unknown:0})
 const history = ref<{items:Point[],start:string,end:string}>()
 const minutes = ref(15), network = ref(''), busy = ref(true), error = ref('')
 const list = computed(()=>route.name==='hosts')
+const archived=computed(()=>route.query.archived==='1' && (list.value||route.name==='detail'))
+const search=ref(''), state=ref(''),group=ref('')
+const groups=computed(()=>[...new Set(hosts.value.map(h=>h.group_name).filter(Boolean))])
+const filtered=computed(()=>hosts.value.filter(h=>
+  (!state.value||h.status===state.value)&&(!group.value||h.group_name===group.value)&&
+  [h.name,h.hostname,h.group_name,h.notes,...(h.tags||[])].join(' ').toLowerCase().includes(search.value.trim().toLowerCase())))
 const selected = computed(()=>String(route.params.id || route.query.host || ''))
 const disk = computed(()=>latest.value?.devices.find(d=>d.kind==='filesystem'))
 function interfaces(point?:Point){
@@ -28,7 +36,7 @@ const now = ref(Date.now())
 const localTime = (s:string)=>new Date(s).toLocaleString('zh-CN',{hour12:false})
 const expired = computed(()=>latest.value && (latest.value.freshness==='stale' ||
   now.value-Date.parse(latest.value.sampled_at)>3000*latest.value.interval_s))
-const fresh = computed(()=> !latest.value ? '缺失' : refreshError.value || expired.value ? '陈旧' : '最新')
+const fresh = computed(()=> !latest.value ? '缺失' : latest.value.current_binding===false ? '历史绑定' : refreshError.value || expired.value ? '陈旧' : '最新')
 const reasons:Record<string,string> = {missing:'缺失',reset:'计数重置',warmup:'首次采样',denied:'权限不足',unsupported:'不支持'}
 const reportedNic = computed(()=>latest.value?.devices.find(d=>d.kind==='network' &&
   d.device_key===(network.value || 'unavailable')))
@@ -52,24 +60,37 @@ async function refresh(reset=false, device=network.value, duration=minutes.value
   const controller = new AbortController()
   current=controller
   const {signal} = controller
-  if(reset){clearHost();device='';refreshError.value='';error.value=''}
+  if(reset){hosts.value=[];state.value=group.value=search.value='';clearHost();device='';refreshError.value='';error.value=''}
   busy.value=true
   const get = <T,>(path:string)=>auth.api<T>(path,'GET',undefined,signal)
   try{
-    const [counts,first] = await Promise.all([get<typeof overview.value>('overview'),get<{items:Host[],next_cursor:number|null}>('hosts?limit=100')])
+    // 账号或角色已变时，先丢弃旧身份的指标和管理弹窗，再请求新范围。
+    const user=await get<Identity>('session')
+    if(signal.aborted || !auth.user) return
+    if(user.role!==auth.user.role || user.csrf!==auth.user.csrf || user.login!==auth.user.login){
+      clearHost();hosts.value=[];overview.value={total:0,online:0,offline:0,unknown:0}
+      device='';adding.value=false;error.value='';refreshError.value=''
+      auth.user=user
+    }
+    const base='hosts?limit=100'+(archived.value?'&archived=true':'')
+    const first=await get<{items:Host[],next_cursor:number|null}>(base)
     const all=first.items
     let cursor=first.next_cursor
     while(cursor){
-      const next=await get<typeof first>('hosts?limit=100&cursor='+cursor)
+      const next=await get<typeof first>(base+'&cursor='+cursor)
       all.push(...next.items); cursor=next.next_cursor
     }
     if(signal.aborted) return
     const id=selected.value || host.value?.id || all[0]?.id
+    // 已确认不可见的主机立即移除，后续统计或历史请求失败也不能恢复旧名单。
+    if(!list.value && id && !all.some(h=>h.id===id)) throw new ApiError(404,'主机不存在或无访问权限')
+    hosts.value=all
+    const counts=await get<typeof overview.value>('overview')
+    if(signal.aborted) return
     if(!id || list.value){
-      overview.value=counts;hosts.value=all;refreshError.value=''
+      overview.value=counts;refreshError.value=''
       return
     }
-    if(!all.some(h=>h.id===id)) throw new ApiError(404,'主机不存在或无访问权限')
     const path='hosts/'+encodeURIComponent(id)
     const info=await get<Host>(path)
     const sample=await get<Point|{freshness:'missing'}>(path+'/metrics/latest')
@@ -81,7 +102,7 @@ async function refresh(reset=false, device=network.value, duration=minutes.value
     const query=new URLSearchParams({start:new Date(end-duration*60000).toISOString(),end:new Date(end).toISOString(),device:key||'unavailable'})
     const trend=await get<NonNullable<typeof history.value>>(path+'/metrics?'+query)
     if(signal.aborted) return
-    overview.value=counts;hosts.value=all
+    overview.value=counts
     host.value=info; latest.value=point; history.value=trend; network.value=key
     minutes.value=duration;now.value=Date.now();lastSuccess.value=new Date(now.value).toISOString()
     refreshError.value=''
@@ -111,7 +132,11 @@ async function create(){
 }
 async function enroll(){
   submitting.value=true
-  try{ticket.value=(await auth.api<{enrollment:string}>('hosts/'+host.value!.id+'/enrollments','POST')).enrollment}
+  const id=host.value!.id, session=auth.user
+  try{
+    const result=await auth.api<{enrollment:string}>('hosts/'+id+'/enrollments','POST')
+    if(auth.user===session && host.value?.id===id) ticket.value=result.enrollment
+  }
   catch(e){error.value=(e as Error).message}finally{submitting.value=false}
 }
 async function revoke(){
@@ -128,12 +153,19 @@ async function revoke(){
     <span v-if="refreshError" class="muted">主机统计暂不可用</span>
     <span v-else class="muted">{{overview.total}} 台主机　·　{{overview.online}} 在线　·　{{overview.offline}} 离线　·　{{overview.unknown}} 未知</span></div>
   <div class="actions">
-    <select aria-label="切换主机" v-if="hosts.length&&!list" :value="selected||host?.id||hosts[0]?.id" @change="router.push({name:'monitor',params:{id:($event.target as HTMLSelectElement).value}})">
+    <select aria-label="切换主机" v-if="hosts.length&&!list&&!archived" :value="selected||host?.id||hosts[0]?.id" @change="router.push({name:'monitor',params:{id:($event.target as HTMLSelectElement).value}})">
       <option v-for="h in hosts" :key="h.id" :value="h.id">{{h.name}}</option>
     </select>
     <button class="secondary" :disabled="busy" @click="refresh()"><Refresh/>{{busy?'更新中':'刷新'}}</button>
-    <button v-if="auth.user?.role==='admin'&&(list||!hosts.length)" @click="adding=true;formError=''"><Plus/>添加主机</button>
+    <button v-if="auth.user?.role==='admin'&&!archived&&(list||!hosts.length)" @click="adding=true;formError=''"><Plus/>添加主机</button>
   </div>
+</div>
+<Fleet v-if="route.name==='overview'&&!refreshError&&hosts.length" :key="auth.user?.csrf" :tick="lastSuccess"/>
+<div v-if="list" class="formRow filters">
+  <input type="search" v-model="search" aria-label="搜索主机" placeholder="名称、主机名、标签或备注">
+  <select v-model="group" aria-label="筛选分组"><option value="">全部分组</option><option v-for="g in groups" :key="g">{{g}}</option></select>
+  <select v-if="!archived" v-model="state" aria-label="筛选状态"><option value="">全部状态</option><option v-for="(s,k) in statuses" :key="k" :value="k">{{s}}</option></select>
+  <router-link :to="archived?'/hosts':'/hosts?archived=1'">{{archived?'返回活动主机':'查看归档'}}</router-link>
 </div>
 <div v-if="error" class="notice danger" role="alert">{{error}} <button @click="error=''">关闭</button></div>
 <div v-if="refreshError" class="dataWarning failure" role="alert">
@@ -145,25 +177,28 @@ async function revoke(){
 <div v-if="busy&&!hosts.length" class="notice">正在读取授权主机…</div>
 <div v-else-if="!hosts.length&&!refreshError" class="notice">暂无可见主机</div>
 <div v-else-if="list && !refreshError" class="box hostList">
-  <router-link v-for="h in hosts" :key="h.id" :to="'/hosts/'+h.id">
-    <Monitor/><strong>{{h.name}}</strong><span>{{h.scope.toUpperCase()}}</span>
-    <span :class="h.status">{{statuses[h.status]}}</span><span>{{h.interval_s}} 秒</span>
+  <h3>{{archived?'已归档':'活动主机'}} · {{filtered.length}}</h3>
+  <p v-if="!filtered.length">没有匹配的主机</p>
+  <router-link v-for="h in filtered" :key="h.id" :to="'/hosts/'+h.id+(archived?'?archived=1':'')">
+    <Monitor/><div><strong>{{h.name}}</strong><p>{{h.group_name||'未分组'}} · {{h.tags?.join(' / ')||'无标签'}}</p></div><span>{{h.scope.toUpperCase()}}</span>
+    <span :class="h.status">{{archived?'已归档':statuses[h.status]}}</span><span>{{h.interval_s}} 秒</span>
     <span>最近心跳　{{time(h.last_seen_at)}}</span><span>查看详情 ›</span>
   </router-link>
 </div>
 <template v-else-if="host">
   <section class="box hostBar">
     <div class="server"><Monitor/></div>
-    <div><h3>{{host.name}} <span :class="refreshError?'unknown':host.status">{{refreshError?'状态未知':statuses[host.status]}}</span></h3>
-    <p>{{host.scope.toUpperCase()}} · {{host.os||'等待注册'}}<template v-if="route.name==='detail'"> · {{host.hostname||'—'}}</template></p></div>
+    <div><h3>{{host.name}} <span :class="refreshError?'unknown':host.status">{{host.archived_at?'已归档':refreshError?'状态未知':statuses[host.status]}}</span></h3>
+    <p>{{host.scope.toUpperCase()}} · {{host.os||(host.archived_at?'绑定已解除':'等待注册')}}<template v-if="route.name==='detail'"> · {{host.hostname||'—'}}</template></p></div>
     <div class="pushed"><p>最近采集 / 接收</p><strong>{{time(latest?.sampled_at)}} / {{time(latest?.received_at)}}</strong></div>
     <div><p>质量 · {{host.interval_s}}s</p><strong :class="fresh==='最新'?'online':'offline'">{{fresh}}</strong></div>
     <router-link v-if="route.name!=='detail'" :to="'/hosts/'+host.id">主机详情 ›</router-link>
-    <template v-else-if="auth.user?.role==='admin'"><button v-if="!host.agent_id" :disabled="submitting" @click="enroll">签发注册码</button>
+    <template v-else-if="auth.user?.role==='admin'&&!host.archived_at"><button v-if="!host.agent_id" :disabled="submitting" @click="enroll">签发注册码</button>
     <button v-else class="secondary danger" @click="revoke">撤销凭证</button></template>
   </section>
   <div v-if="route.name==='detail'" class="notice">主机 UUID　{{host.id}}　 ·　最近心跳 {{time(host.last_seen_at)}}　 ·　运行 {{metric?.uptime_s==null?'—':Math.floor(metric.uptime_s/3600)+' 小时'}}</div>
-  <div v-if="!latest" class="notice">暂无采样，请先注册并运行 Agent。</div>
+  <Asset v-if="route.name==='detail'" :key="host.id+auth.user?.csrf" :host="host" :point="latest" :failed="!!refreshError" @changed="refresh()"/>
+  <div v-if="!latest" class="notice">{{host.archived_at?'归档前没有历史采样':host.agent_id?'已绑定，等待首次采样':'暂无采样，请先注册并运行 Agent。'}}</div>
   <template v-else>
     <div v-if="expired" class="dataWarning" role="status">
       <div><strong>数据已陈旧 · 仅供历史参考</strong>

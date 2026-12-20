@@ -9,7 +9,8 @@ const stamp=(seconds:number)=>new Date(instant-seconds*1000).toISOString()
 async function setup(page:Page,placeholder=false){
   page.on('pageerror',e=>{throw e})
 
-  const state={missing:false, placeholder, stale:false, failure:0, empty:false, cpu:24, device:'', slow:false}
+  const state={missing:false, placeholder, stale:false, failure:0, empty:false, cpu:24, device:'', slow:false,
+    role:'viewer', visible:['a','b']}
   const hosts=['a','b'].map(id=>({id,name:'演示主机 '+id.toUpperCase()+' · 测试数据',scope:'vm',
     interval_s:15,os:'Linux',status:'online',last_seen_at:stamp(1)}))
   function point(i:number){
@@ -36,9 +37,9 @@ async function setup(page:Page,placeholder=false){
     if(path==='/' || /^\/assets\/[\w.-]+$/.test(path))
       return route.fulfill({path:resolve('dist',path==='/'?'index.html':path.slice(1))})
     const reply=(json:unknown)=>route.fulfill({json})
-    if(path.endsWith('/session')) return reply({login:'viewer',role:'viewer'})
-    if(path.endsWith('/overview')) return reply({total:2,online:2,offline:0,unknown:0})
-    if(path.endsWith('/hosts')) return reply({items:hosts,next_cursor:null})
+    if(path.endsWith('/session')) return reply({login:'viewer',role:state.role})
+    if(path.endsWith('/overview')) return reply({total:state.visible.length,online:state.visible.length,offline:0,unknown:0})
+    if(path.endsWith('/hosts')) return reply({items:hosts.filter(h=>state.visible.includes(h.id)),next_cursor:null})
     if(path.endsWith('/latest')) return reply(point(0))
     if(path.endsWith('/metrics')){
       state.device=url.searchParams.get('device')!
@@ -71,8 +72,32 @@ async function capture(page:Page,file:string){
   }).length)).toBe(3)
 
   expect(await page.evaluate(()=>document.body.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width)
-  await page.screenshot({fullPage:true,path:'../output/previews/m1.3-monitor/'+file+'.png'})
+  await page.screenshot({fullPage:true,path:'../output/previews/m1-final/states/'+file+'.png'})
 }
+
+test('permission changes take precedence over cached history',async({page})=>{
+  const s=await setup(page)
+  s.failure=503
+  s.visible=['a']
+  await refresh(page)
+  await expect(page.getByLabel('切换主机').locator('option')).toHaveCount(1)
+  await expect(page.locator('.stat')).toHaveCount(4)
+  s.visible=[]
+  await refresh(page)
+  await expect(page.locator('.stat')).toHaveCount(0)
+  await expect(page.locator('.hostBar')).toHaveCount(0)
+  s.visible=['a'];s.failure=0;s.role='admin'
+  await refresh(page)
+  await page.getByRole('link',{name:'主机管理'}).click()
+  await expect(page.getByRole('button',{name:'添加主机'})).toBeVisible()
+  await page.getByRole('button',{name:'添加主机'}).click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  s.role='operator'
+  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
+  await expect(page.locator('.top')).toContainText('运维人员')
+  await expect(page.getByRole('dialog')).toBeHidden()
+  await expect(page.getByRole('button',{name:'添加主机'})).toHaveCount(0)
+})
 
 test('Agent placeholder never becomes a pinned interface',async({page})=>{
   const s=await setup(page,true)

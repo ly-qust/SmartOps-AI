@@ -21,8 +21,14 @@ def heartbeat(data: Heartbeat, request: Request, db: Session = Depends(db_sessio
         reject(db, request, 422, "clock_skew", agent.id, "agent")
     if data.seq <= agent.last_heartbeat_seq:
         reject(db, request, 409, "old_heartbeat", agent.id, "agent")
+    # 只写状态变化，持续在线不会每 15 秒新增一行审计。
+    if agent.last_seen_at is None or (now-agent.last_seen_at).total_seconds() > 45:
+        action = "agent.online" if agent.last_seen_at is None else "agent.recovered"
+        audit(db, request, action, agent.id, agent.host_id, kind="agent")
     db.execute(text("""UPDATE agents SET last_seen_at=:now,last_heartbeat_seq=:seq,
         run_id=:run WHERE id=:pk"""), dict(now=now, seq=data.seq, run=str(data.run_id), pk=agent.id))
+    db.execute(text("UPDATE agent_credentials SET last_used_at=:now WHERE agent_id=:pk"),
+               dict(now=now, pk=agent.id))
     db.commit()
     return dict(server_time=stamp(now), interval_s=agent.interval_s, config_version=1)
 
@@ -38,6 +44,11 @@ def ingest(data: Snapshot, request: Request, response: Response, writer=Depends(
     batch, now = str(data.batch_id), utc()
     sampled = data.sampled_at.replace(tzinfo=None)
     canonical = data.model_dump(mode="json")
+    # 旧版 Agent 无扩展字段，重传时保留原规范化摘要。
+    if data.details is None:
+        canonical.pop("details")
+    elif data.details.quality is None:
+        canonical["details"].pop("quality")
     canonical["devices"].sort(key=lambda d: (d["kind"], d["device_key"]))
     fingerprint = digest(json.dumps(canonical, sort_keys=True, separators=(",", ":")))
     # agent_identity holds the binding lock until commit. The unique key is the second guard.
@@ -55,6 +66,7 @@ def ingest(data: Snapshot, request: Request, response: Response, writer=Depends(
     fields = dict(host_id=agent.host_id, agent_id=agent.id, batch_id=batch,
                   sampled_at=sampled, received_at=now, interval_s=data.interval_s,
                   payload_digest=fingerprint, quality=json.dumps(data.quality),
+                  details=data.details.model_dump_json() if data.details else None,
                   **data.metrics.model_dump())
     # All column names are defined by the server-side model.
     names = ",".join(fields)

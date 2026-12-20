@@ -1,4 +1,4 @@
-import { createHash, X509Certificate } from 'node:crypto'
+import { randomBytes, createHash, X509Certificate } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { test, expect, type Page } from '@playwright/test'
 import type { Point } from '../src/api'
@@ -8,17 +8,72 @@ const leaf = new X509Certificate(readFileSync('../.local/tls/server.pem'))
 const pin = createHash('sha256')
   .update(leaf.publicKey.export({type:'spki',format:'der'})).digest('base64')
 test.use({channel:'msedge',launchOptions:{args:['--ignore-certificate-errors-spki-list='+pin]}})
-async function login(page: Page) {
+async function login(page: Page,role='admin') {
   const url=process.env.SMARTOPS_TEST_URL
   test.skip(!url, 'Run the private live_lab with an enrolled host')
   if(!url || !/^https:\/\/127\.0\.0\.1:\d+$/.test(url)) throw new Error('loopback only')
-  const credentials=JSON.parse(readFileSync(local+'db/lab-admin.json','utf8'))
+  const credentials=JSON.parse(readFileSync(local+'db/lab-'+role+'.json','utf8'))
   await page.setViewportSize({width:1440,height:1120})
   await page.goto(url)
   await page.getByLabel('账号').fill(credentials.login)
   await page.getByLabel('密码').fill(credentials.password)
   await page.getByRole('button',{name:'登录'}).click()
 }
+
+test('M2 browser website management and incident workflow',async({page})=>{
+  test.skip(process.env.SMARTOPS_SITES_TEST!=='yes'||!process.env.SMARTOPS_LAB_DIR)
+  const path='../output/previews/m2/'
+  const button=(name:string)=>page.getByRole('button',{name,exact:true})
+  await login(page)
+  await page.getByRole('link',{name:'网站监控'}).click()
+  await expect(page.locator('.catalog')).toContainText('订单入口')
+  await expect(page.locator('.sites canvas')).toHaveCount(1)
+  await page.locator('.scroll summary').first().click()
+  await expect(page.locator('.scroll')).toContainText('最终')
+  await page.screenshot({path:path+'site.png',fullPage:true})
+  await button('网站授权').click()
+  await expect(page.getByRole('dialog')).toContainText('取消读取')
+  await page.getByLabel('授权账号').selectOption({label:'operator'})
+  await page.getByLabel('读取',{exact:true}).check()
+  await page.getByLabel('确认',{exact:true}).check()
+  await button('保存设置').click()
+  await expect(page.getByRole('dialog')).toBeHidden()
+  await button('添加网站').click()
+  await page.getByLabel('网站名称').fill('库存入口')
+  await page.getByLabel('授权目标与位置').selectOption('second')
+  await button('保存设置').click()
+  await expect(page.locator('.sites h2')).toContainText('库存入口')
+  await page.getByRole('link',{name:'告警中心'}).click()
+  await expect(page.locator('.sites')).toContainText('渠道已接受')
+  await expect(page.locator('.sites canvas')).toHaveCount(1)
+  for(const name of ['确认','备注','人工关闭']){
+    await page.getByLabel('处理说明').fill('演练 · '+name)
+    await button(name).click()
+    if(name==='人工关闭')await button('确认关闭').click()
+    await expect(page.getByText('演练 · '+name,{exact:true})).toBeVisible()
+  }
+  await expect(page.locator('.catalog')).toContainText('故障持续 · 人工已关闭')
+  await expect(page.locator('.el-overlay:visible')).toHaveCount(0)
+  await page.screenshot({path:path+'incident.png',fullPage:true})
+  await page.setViewportSize({width:390,height:844})
+  await expect.poll(()=>page.evaluate(()=>document.body.scrollWidth)).toBeLessThanOrEqual(390)
+  await page.waitForTimeout(400)
+  await page.screenshot({path:path+'mobile.png',fullPage:true})
+  await button('退出登录').click()
+  await expect(page.getByLabel('账号')).toBeVisible()
+  await login(page,'operator')
+  await page.getByRole('link',{name:'网站监控'}).click()
+  await expect(page.locator('.catalog a')).toHaveCount(1)
+  await expect(button('添加网站')).toHaveCount(0)
+  await expect(button('配置规则')).toHaveCount(0)
+  await button('退出登录').click()
+  await expect(page.getByLabel('账号')).toBeVisible()
+  await login(page,'viewer')
+  await page.getByRole('link',{name:'告警中心'}).click()
+  await expect(page.getByText('暂无可见告警')).toBeVisible()
+  await expect(page.getByText('订单入口',{exact:true})).toHaveCount(0)
+  await button('退出登录').click()
+})
 
 test('real login, dashboard, host details, persistent history and logout', async ({page})=>{
   test.skip(!!process.env.SMARTOPS_VM_PHASE, 'Use the selected VM test for a multi-host lab')
@@ -50,6 +105,126 @@ test('real login, dashboard, host details, persistent history and logout', async
   await expect(page.getByLabel('账号')).toBeVisible()
 })
 
+test('isolated role administration and asset lifecycle',async({page})=>{
+  test.skip(!process.env.SMARTOPS_EXPECT_BATCH || !process.env.SMARTOPS_LAB_DIR)
+  const output='../output/previews/m1-final/'
+  const button=(name:string)=>page.getByRole('button',{name,exact:true})
+  await login(page)
+  await expect(page.locator('.rank')).toContainText('isolated-fixture')
+  await page.getByLabel('排名指标').selectOption('mem')
+  await expect(page.locator('.rank b')).toHaveText('50.0%')
+  await button('总体趋势 · 15 分钟').click()
+  await expect(page.locator('.fleet canvas')).toHaveCount(2)
+  await button('切换主题').click()
+  await expect(page.locator('html')).toHaveClass(/darkMode/)
+  await page.waitForTimeout(300)
+  await page.screenshot({path:output+'overview.png',fullPage:true})
+  await button('切换主题').click()
+  await page.getByRole('link',{name:'用户与权限'}).click()
+  await page.getByLabel('新账号').fill('demo.reader')
+  await page.getByLabel('初始密码').fill(randomBytes(20).toString('hex'))
+  await button('创建用户').click()
+  await expect(page.getByText('账号已创建')).toBeVisible()
+  const host=page.locator('.record').filter({hasText:'isolated-fixture'})
+  await host.getByText('授予读取').click()
+  await button('确认').click()
+  await expect(host).toContainText('撤回授权')
+  await expect(page.locator('.el-overlay')).toBeHidden()
+  await page.screenshot({path:output+'access.png',fullPage:true})
+  await host.getByText('撤回授权').click()
+  await button('确认').click()
+  await expect(host).toContainText('授予读取')
+  await page.setViewportSize({width:390,height:844})
+  expect(await page.evaluate(()=>document.body.scrollWidth)).toBeLessThanOrEqual(390)
+  await button('操作审计').click()
+  await expect(page.locator('.record').first()).toContainText('撤回读取')
+  await page.getByRole('link',{name:'主机管理'}).click()
+  // 生命周期用例只归档自己创建的资产，其他角色的权限基准始终不变。
+  await button('添加主机').click()
+  await page.getByLabel('主机名称').fill('archive-fixture')
+  await button('创建主机').click()
+  await expect(page.locator('.hostBar')).toContainText('archive-fixture')
+  await page.getByRole('link',{name:'主机管理'}).click()
+  await page.getByLabel('搜索主机').fill('archive-fixture')
+  await expect(page.locator('.hostList a')).toHaveCount(1)
+  await page.locator('.hostList a').click()
+  await button('编辑资产').click()
+  await page.getByLabel('分组',{exact:true}).fill('数据服务')
+  await page.getByLabel('标签',{exact:true}).fill('db,linux')
+  await button('保存资产').click()
+  await expect(page.locator('.asset')).toContainText('数据服务')
+  await button('归档主机').click()
+  await button('确认归档').click()
+  await expect(page.locator('.hostList a')).toContainText('已归档')
+  await page.locator('.hostList a').click()
+  await expect(page.locator('.asset')).toContainText('历史只读')
+  await expect(button('签发注册码')).toHaveCount(0)
+  await page.screenshot({path:output+'archived-mobile.png',fullPage:true})
+  await button('退出登录').click()
+  await expect(page.getByLabel('账号')).toBeVisible()
+})
+
+for(const [role,label] of Object.entries({admin:'管理员',operator:'运维人员',viewer:'只读观察者'})){
+  test('isolated role '+role,async({page})=>{
+    test.skip(!process.env.SMARTOPS_EXPECT_BATCH || !process.env.SMARTOPS_LAB_DIR)
+    await login(page,role)
+    await expect(page.locator('.top')).toContainText(label)
+    await expect(page.locator('.stat strong').first()).toHaveText('21.5%')
+    const admin=role==='admin'
+    await page.getByRole('link',{name:'主机管理'}).click()
+    await expect(page.locator('.hostList a')).toHaveCount(admin?2:1)
+    await expect(page.getByText('restricted-fixture',{exact:true})).toHaveCount(admin?1:0)
+    await expect(page.getByRole('button',{name:'添加主机'})).toHaveCount(admin?1:0)
+    await page.screenshot({path:'../output/previews/m1-final/'+role+'.png',fullPage:true})
+    await page.getByText('isolated-fixture',{exact:true}).click()
+    await expect(page.locator('.hostBar')).toContainText('isolated-fixture')
+    await expect(page.getByRole('button',{name:'撤销凭证'})).toHaveCount(admin?1:0)
+    await expect(page.getByRole('button',{name:'签发注册码'})).toHaveCount(0)
+    await page.setViewportSize({width:390,height:844})
+    await expect(page.locator('.top')).toContainText(label)
+    // ResizeObserver 在布局完成后再调整画布，逐张核对实际宽度，避免只隐藏溢出。
+    await expect(page.locator('.trend canvas')).toHaveCount(3)
+    await expect.poll(()=>page.locator('.trend canvas').evaluateAll(list=>list.every(el=>{
+      const width=el.closest('.trend')!.clientWidth
+      return width>0 && Math.abs(el.clientWidth-width)<=1
+    }))).toBe(true)
+    expect(await page.evaluate(()=>document.body.scrollWidth)).toBeLessThanOrEqual(390)
+    await page.getByRole('button',{name:'退出登录'}).click()
+    await expect(page.getByLabel('账号')).toBeVisible()
+  })
+}
+
+test('live VM fleet and details',async({page})=>{
+  test.skip(process.env.SMARTOPS_VM_PHASE!=='online')
+  const received=()=>page.waitForResponse(r=>r.url().endsWith('/resources')&&r.ok())
+  const first=received()
+  await login(page)
+  const payload=await (await first).json()
+  const machine=payload.ranks.find((r:{name:string})=>r.name==='Ubuntu-VM')
+  expect(machine?.scope).toBe('vm')
+  const refreshed=received()
+  await page.goto(process.env.SMARTOPS_TEST_URL+'/#/?host='+machine.id)
+  const fleet=await (await refreshed).json()
+  const vm=fleet.ranks.find((r:{id:string})=>r.id===machine.id)
+  expect(fleet.items.filter((p:Point)=>p.metrics.cpu!=null).length).toBeGreaterThan(4)
+  const rank=page.locator('.rank').filter({hasText:'Ubuntu-VM'})
+  await expect(rank.locator('b')).toHaveText(vm.cpu.toFixed(1)+'%')
+  await page.getByRole('button',{name:/总体趋势/}).click()
+  await expect(page.locator('canvas')).toHaveCount(5)
+  await expect(page.locator('.hostBar h3')).toContainText('Ubuntu-VM')
+  await page.waitForTimeout(500)
+  await page.screenshot({path:local+'m17-fleet.png',fullPage:true,
+    maskColor:'#cfdae8',mask:[page.locator('.avatar,.hostBar h3,.hostBar .server+div p,.event b,.rank strong,select[aria-label="切换主机"]')]})
+  await page.getByRole('link',{name:/主机详情/}).click()
+  await expect(page.getByText('逻辑核心 · 2')).toBeVisible()
+  await page.getByText('文件系统与块设备').click()
+  expect(await page.locator('.record').filter({hasText:'IOPS'}).count()).toBeGreaterThan(0)
+  await page.setViewportSize({width:390,height:844})
+  await expect.poll(()=>page.evaluate(()=>document.body.scrollWidth)).toBeLessThanOrEqual(390)
+  await page.getByRole('button',{name:'退出登录'}).click()
+  await expect(page.getByLabel('账号')).toBeVisible()
+})
+
 test('independent VM via Vite, host switch, history, freshness and logout', async ({ page }) => {
   const phase = process.env.SMARTOPS_VM_PHASE
   test.skip(!phase, 'Requires an authorized VM run')
@@ -69,8 +244,21 @@ test('independent VM via Vite, host switch, history, freshness and logout', asyn
   const current = page.waitForResponse(r => r.ok() &&
     r.url().endsWith('/hosts/' + id + '/metrics/latest'))
   await page.reload()
-  const items: Point[] = (await (await read).json()).items
+  const response=await (await read).json()
+  let items: Point[] = response.items
   const currentPoint: Point = await (await current).json()
+  const outsideWindow=phase==='offline'&&Date.parse(currentPoint.sampled_at)<Date.parse(response.start)
+  if(outsideWindow){
+    expect(items).toHaveLength(0)
+    await expect(page.getByText('所选时段暂无采样')).toBeVisible()
+    // 当前窗口确实为空时，另以原采集时刻核对持久化记录，不挪动系统时钟。
+    items=await page.evaluate(async({id,t})=>{
+      const query=new URLSearchParams({start:new Date(t-300000).toISOString(),end:new Date(t+1).toISOString()})
+      const result=await fetch('/api/v1/hosts/'+id+'/metrics?'+query)
+      if(!result.ok)throw new Error('history unavailable')
+      return (await result.json()).items
+    },{id,t:Date.parse(currentPoint.sampled_at)})
+  }
   expect(items.length).toBeGreaterThanOrEqual(2)
   expect(new Set(items.map(p => p.batch_id)).size).toBe(items.length)
   expect(items.some(p => p.batch_id === currentPoint.batch_id)).toBeTruthy()
@@ -78,7 +266,7 @@ test('independent VM via Vite, host switch, history, freshness and logout', asyn
   expect(latest.freshness).toBe(phase === 'online' ? 'fresh' : 'stale')
   expect(latest.devices.some(d => d.kind === 'filesystem' && d.device_key === '/')).toBeTruthy()
   await expect(page.locator('.hostBar h3')).toContainText('Ubuntu-VM')
-  await expect(page.locator('canvas')).toHaveCount(3)
+  await expect(page.locator('canvas')).toHaveCount(outsideWindow?0:3)
   await expect(page.getByLabel('选择网卡')).toHaveValue('ens33')
   const disk = currentPoint.devices.find(d => d.kind === 'filesystem' && d.device_key === '/')
   const readings = [currentPoint.metrics.cpu_pct, currentPoint.metrics.mem_pct, disk?.metrics.fs_pct]
@@ -100,11 +288,11 @@ test('independent VM via Vite, host switch, history, freshness and logout', asyn
     await expect(page.getByText('数据已陈旧', {exact:false})).toBeVisible()
   }
   await expect(page.getByRole('button',{name:'刷新'})).toBeEnabled()
-  await page.screenshot({path:local+'m13-vm-'+phase+'.png', fullPage:true})
+  await page.screenshot({path:local+'m17-vm-'+phase+'.png', fullPage:true})
   await page.setViewportSize({width:390,height:850})
   await expect.poll(() => page.evaluate(() => document.body.scrollWidth)).toBeLessThanOrEqual(390)
   await page.waitForTimeout(400)
-  await page.screenshot({path:local+'m13-vm-'+phase+'-mobile.png', fullPage:true})
+  await page.screenshot({path:local+'m17-vm-'+phase+'-mobile.png', fullPage:true})
   await page.getByRole('button',{name:'退出登录'}).click()
   await expect(page.getByLabel('账号')).toBeVisible()
 })

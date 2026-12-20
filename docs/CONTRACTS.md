@@ -1,16 +1,16 @@
 # 数据库与 API 契约
 
-下节列出 M1.3 实际接口，后文保留长期逻辑模型与 HTTP 规划。二者有差异时，本期以 [Pydantic 模型](../backend/app/contracts.py)、[迁移](../backend/migrations/versions/0002_monitor.py) 和本节为准。开发服务不公开 OpenAPI 与交互调试页。
+下节列出 M1 实际接口，后文保留长期逻辑模型与 HTTP 规划。二者有差异时，本期以 [Pydantic 模型](../backend/app/contracts.py)、[迁移序列](../backend/migrations/versions/)、[管理接口](../backend/app/management.py) 和本节为准。开发服务不公开 OpenAPI 与交互调试页。
 
-## M1.3 实际接口
+## M1 已实现接口
 
 HTTPS 同源前缀 `/api/v1`，JSON 写入必须带长度，最大 1 MiB。错误结构和快照限额见文末。无 cookie 的 Agent 依然必须以专属头部证明身份。所有 host_id、agent_id 路径参数用外部 UUID。
 
 | 方法及相对路径 | 输入、权限与响应 |
 | --- | --- |
-| POST、GET、DELETE `/session` | 登录传 login、password 和许可 Origin。登录和当前身份返回 login、role、csrf。退出返回 204。会话写请求需 Origin 和 X-CSRF-Token |
+| POST、GET、DELETE `/session` | 登录传 login、password 和许可 Origin。登录和当前身份返回 login、role（admin、operator、viewer）、csrf。退出返回 204。会话写请求需 Origin 和 X-CSRF-Token |
 | POST、GET `/hosts` | 管理员创建 name、scope（vm、wsl2、linux、container）、interval_s（5/15/30/60，默认 15），201 返回 id 及所填属性。列表按授权过滤，limit 默认 20 最大 100，传回 next_cursor 作为下次 cursor |
-| GET `/hosts/{host_id}`、`/overview` | 前者含 agent_id、hostname、os、last_seen_at、status，后者给出 total、online、offline、unknown。管理员看全部，viewer 按 host_grants 过滤 |
+| GET `/hosts/{host_id}`、`/overview` | 前者含 agent_id、hostname、os、last_seen_at、status，后者给出 total、online、offline、unknown。单实例管理员看全部，operator 和 viewer 按 host_grants 过滤。无权详情与指标统一 404 |
 | POST `/hosts/{host_id}/enrollments` | 管理员创建，201 仅此次返回 enrollment、expires_at，旧未用码失效，已有绑定则 409 |
 | POST `/agents/register` | Authorization 方案 Enrollment，传 hostname、os、version。先锁主机再锁注册码，取锁后检查未使用且尚未过期，否则拒绝。事务核销后 201 返回 agent_id、token、interval_s、scope。注册应答丢失需人工检查绑定 |
 | POST `/agents/{agent_id}/revoke` | 管理员撤销提交成功返回 204。保留已提交的历史。旧身份后续上报或重放返回 401，不刷新心跳或泄露批次回执。[并发边界](SECURITY.md) |
@@ -19,7 +19,24 @@ HTTPS 同源前缀 `/api/v1`，JSON 写入必须带长度，最大 1 MiB。错�
 | GET `/hosts/{host_id}/metrics/latest` | 最新点按 sampled_at、id 取最大值，含所有设备。无点返回 freshness=missing 与 sampled_at=null。有点返回批次、双时间、周期、指标、质量、设备和 fresh 或 stale |
 | GET `/hosts/{host_id}/metrics` | start、end 为带时区时间，默认最近 1 小时，左闭右开，最多 1 小时和 1000 个快照。返回 start、end、items，包括根盘和可选 device 指定的单网卡。暂不提供指标选择、降采样或跨窗分页 |
 
-`0002_monitor` 中设备使用自增 id、唯一 (snapshot_id,kind,device_key) 和受模型约束的 JSON。每条主机授权表示读权限，每个绑定仅一个 90 天令牌。待归档表 archive_queue 以 snapshot_id 唯一，archive_id 为空表示未登记。主机分组、更新删除、审计列表、凭证轮换和远程只读任务均为后续设计。
+`0002_monitor` 中设备使用自增 id、唯一 (snapshot_id,kind,device_key) 和受模型约束的 JSON。每个绑定仅一个 90 天令牌。待归档表 archive_queue 以 snapshot_id 唯一，archive_id 为空表示未登记。远程只读任务仍处于协议设计阶段。
+
+### 0004_assets 增量
+
+| 相对路径 | 约束和效果 |
+| --- | --- |
+| GET、POST /users | 仅管理员。按 cursor 分页 100 条。创建需 login、password（14～128 字符）、role，返回 201 和整数 id |
+| PATCH /users/{uid} | role 和 enabled 同传，拒绝修改自己。成功 204，目标全部旧会话失效 |
+| GET /users/{uid}/grants | 每页最多 100 台，含未授权及已归档主机，按 next_cursor 继续 |
+| PUT /users/{uid}/grants/{host_id} | 管理员向非管理员授予或撤销直接读取，enabled 必须为布尔值。停用授权行仍保留。管理员全局范围不依赖授权行 |
+| GET /audit | 管理员按 before 向前读取，每次 50 条，不包含常规 snapshot.insert。可用 actor、subject、host、action、result、occurred_at 区分主体和目标 |
+| PATCH /hosts/{host_id} | 管理员全量提交 name、group_name、tags（至多 16 个，保序去重）、notes、interval_s。已绑定时修改周期返回 409 |
+| POST /hosts/{host_id}/archive | 归档、撤销当前绑定、失效未用注册码同事务。授权历史仍可读。列表默认不含归档，archived=true 只列归档 |
+| POST /agents/{agent_id}/rotation | 管理员签发 ticket 和 expires_at，10 分钟内仅原设备可换，新申请覆盖未兑旧码 |
+| POST /agent/rotate | 原 Bearer 和 ticket 换 token、expires_at。保留设备 ID、批次和心跳高水位，旧身份、过期码、重复兑换均拒绝 |
+| GET /resources | 限当前授权且未归档的资产。返回 start、end、items（含本分钟共 15 个 UTC 分钟桶）、ranks 与 events（最多 12 项）。设备展开超过 30000 行拒绝 422。口径见 [METRICS](METRICS.md) |
+
+最新快照增加 current_binding 与 details。历史只返回基础设备，扩展明细不重复传输。旧 Agent 可省略 details，旧明细可省略 quality。摘要兼容两种缺省情况。主机详情增加分组标签、备注、归档时间、有效期、最近使用时间和待兑换期限，不含凭证明文或摘要。
 
 ## M1 评审补充
 
@@ -160,3 +177,22 @@ quality 保存缺失字段的原因映射，不能覆盖数值列。kind 限定 
 - `dropped` 为未发或只有明确拒绝的批次。`unknown` 表示发生过传输异常、服务端错误、无效回执等，不能确定是否落库。后续拒绝不能消除之前的不确定性。不要更换批次号直接重发。
 - `reasons` 对每个未确认批次只记一个结束原因。包括 `queue_full`、`expired`、`shutdown`、`retry_exhausted`、`rejected`、`invalid_ack`、`unexpected_status`、`send_error`。例如连续 429 与连续 503 都可能耗尽重试，前者计丢弃，后者计未知。按逐批日志的结果、原因和编号追查。
 - 汇总限于本次进程。未发队列不落盘。遇到未知结果，需在获授权环境按相同设备绑定和批次号核对服务端记录、内容及首次接收时间。
+
+## M2 已实现接口 · 0005_sites
+
+下列路径沿用 /api/v1、会话、CSRF、Origin、禁止缓存和请求体限制。未认证 401，无动作权 403，对象不可见 404，状态冲突 409，参数或策略错误 422。M2 会话附带 sites 能力标记，旧 API 不显示新菜单。具体模型见 [sites.py](../backend/app/sites.py)。
+
+| 路径 | 行为 |
+| --- | --- |
+| GET /probes/options | 仅管理员，返回获准目标、位置和接收组别名，端点之外不返回出口机密 |
+| POST /probes | 管理员提交 name、endpoint、可选 route、hosts 和 rule。目标与位置唯一，成功 201 返回公开 UUID |
+| GET /probes | 授权范围内的状态、规则、版本、当前故障和下次时刻，cursor 每页 100 条 |
+| PUT /probes/{pid}/rule | 管理员或 configure 授权。无活动故障和进行中检查时重置计数、递增版本。周期 10/30/60/300 秒，超时 1～15 秒，重试 0～2，触发恢复各 1～30，2xx 正常码和三级级别 |
+| PUT /probes/{pid}/mail | 管理员选择已核准 route 或传 null。故障期间拒绝更改，发送前再次核对待办接收范围 |
+| GET /probes/{pid}/grants、PUT /probes/{pid}/grants/{uid} | 仅管理员。rights 为 read、configure、ack、note、close 的子集，空列表收回，非空必须有 read |
+| GET /checks | pid 必填，start/end 为带时区短窗。包含计划、截止、接收、最终判定、原因、迟到标志、缺口数及各尝试。仅返回可读关联主机 |
+| GET /alerts | 可选 pid、aid 及 before，倒序每页 50 条。故障事实与 handling 独立 |
+| GET /alerts/{aid} | 最近 100 条事件与通知状态。渠道接受不等于最终送达 |
+| POST /alerts/{aid}/ack、note、close | 路径末段对应独立权限。提交 note（1～512 字符，不能全空白）。记录操作者与时间。关闭后重复变更拒绝 |
+
+[迁移](../backend/migrations/versions/0005_sites.py) 将每个监测项与一套当前规则放在 probes，probe_hosts 关联零至多台主机，probe_grants 为独立授权。site_checks 唯一键为监测项、位置、计划时刻。alerts 按未恢复的监测项限制唯一，alert_events 追加写。notification_outbox 对事件、转换、渠道、接收范围唯一。网站和通知配置依据部署端摘要重新核验，不把私有密钥复制到业务表。

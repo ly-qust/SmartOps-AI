@@ -100,3 +100,21 @@ M1.1 已完成 L1 独立实验。此处保留基础复习路径。用 [Linux pro
 ### M1.3 阶段复盘 · 等待中的时间
 
 必会画出签发、等待、取锁、判断、核销的时间线。会用[并发测试](../backend/tests/test_revocation.py#L51)解释如何确认两个请求确实在等同一主机。暂时了解 Performance Schema 的内部表。个人练习先预测同一码在到期前后分别会产生多少个绑定，再对照[复验说明](LABS.md#m13-gate)。本轮代跑不计学习等级。
+
+## M1.4.1 · 为什么能查看 A 却不能给 A 签发注册码
+
+登录会话确认操作者，角色规定动作，主机授权限定对象。只检查角色会漏掉跨主机访问，只查资源关系会把读权误用为管理权。沿用服务端检查，前端只展示结果。先做[权限交集实验](LABS.md#m14-access)。
+
+源码导读顺序为 [session_user 与 admin](../backend/app/security.py) → [access、VISIBLE 与 visible](../backend/app/queries.py) → [授权回归](../backend/tests/test_host_roles.py)。必会区分身份、动作和对象，会用 401、403、404 排查拒绝，暂时了解 FastAPI 依赖注入细节。[0003_operator](../backend/migrations/versions/0003_operator.py) 追加运维人员，原有角色顺序不变。个人实验后补，见[专项复盘](reviews/M1.4.1.md)。
+
+## M1 收尾导读 · 授权、采集和展示
+
+作者实操后补。已有学习进度和当前起点保持不变。到达本节后先用 [单步实验](LABS.md#m1-readback) 区分主机与绑定，再阅读 [复盘](reviews/M1.md)。
+
+- 深入掌握 [admin 与 agent_identity](../backend/app/security.py) 的锁顺序、撤销后为何拒绝旧凭证、快照幂等、计数差分、心跳和数据时效的区别。
+- 理解并会用 [管理操作](../backend/app/management.py)、[读视图](../backend/app/queries.py)、[设备明细](../agent/smartops_agent/details.py) 和 [独立调度](../experiments/scheduler.py)。从 SQL 和原始计数复算一台主机的排名。
+- 目前只需了解 Vue 的异步图表加载、ResizeObserver 与主题重绘。作者实际完成实验、解释和修改后再更新学习证据。
+
+## M2 · 一次故障为什么可以有多条检查记录
+
+必须能解释请求尝试、计划时隙、故障、人工处理与邮件五种记录的关系。先做[时隙实验](LABS.md#m2-lab)，再从 site_worker.claim → check → complete → transition 读到 site_mail.deliver。会用时间线和投递记录排查缺测、重试与邮件失败。暂时了解事件循环和数据库执行计划细节。见[复盘](reviews/M2.md)。个人实操后补。

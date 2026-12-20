@@ -427,3 +427,57 @@ docker ps -a --filter label=smartops.test=concurrency --format '{{.ID}}'
 ```
 
 WSL 在指定发行版执行 Agent 和 L1 测试。Python 的 -B 与禁用缓存选项减少写盘，-qs 保留关键输出，--tb=short 缩短失败栈。第一轮允许终止测试连接和暂停临时实例，第二轮必须独立运行，使用新空库、临时回环 HTTPS 和前端 dist。两者都自动回收本次资源，不访问项目原库。应分别看到 34、3、64 和 1 项通过，最后一项内含 3 个 Edge 用例。最后查询通常无输出，若有残留先核对归属。未观察到等待时检查 Docker 与 Performance Schema，TLS 异常检查开发证书和地址，禁止关闭验证。
+
+<a id="m14-access"></a>
+## M1.4.1 · 运维人员的动作与主机范围
+
+Windows PowerShell，项目根目录。假设运维人员仅获主机 A 的读取权。先预测读取和签发注册码的四种结果，再运行。
+
+```powershell
+$grants = @('A')
+$actions = @('read', 'enroll')
+foreach ($hostId in 'A', 'B') {
+    foreach ($action in $actions) {
+        $allowed = ($action -eq 'read') -and ($grants -contains $hostId)
+        "$hostId $action $allowed"
+    }
+}
+```
+
+两个 foreach 枚举主机和动作。-eq 判断动作，-contains 判断授权列表是否包含主机，-and 要求同时成立。预期四行且只有一项允许。若出现续行提示，检查英文引号与花括号。仅使用终端内存中的教学数据，不接触数据库或凭证。该示例只演示运维人员的默认策略。请反馈四行实际输出并解释 A 的两种动作为何结果不同。
+
+<a id="m141-regression"></a>
+## M1.4.1 工程复验
+
+Windows PowerShell 项目根目录，已有项目 Python、Node、前端依赖、开发证书、Edge 和 Docker 本地镜像。仅在获得独立临时库和临时账号授权后执行。按顺序逐条运行，失败先停止检查。
+
+```powershell
+. .\deploy\node24.ps1
+Set-Location frontend
+npm.cmd test
+npm.cmd run build
+node.exe node_modules/@playwright/test/cli.js test e2e/monitor-states.spec.ts --workers=1 --timeout=16000 --output=test-results/monitor-states
+Set-Location ../backend
+.\.venv\Scripts\python.exe -B -m pytest -p no:cacheprovider --isolated-mysql -q --tb=short tests/isolated_roles.py
+.\.venv\Scripts\python.exe -B -m pytest -p no:cacheprovider --isolated-mysql -q --tb=short tests
+.\.venv\Scripts\python.exe -B -m pytest -p no:cacheprovider --isolated-mysql -q --tb=short -s tests/isolated_web.py
+Set-Location ..
+```
+
+前端单工作进程、单例 16 秒上限，更新 dist、测试结果和同名回归截图。后三条各自启动并回收独立空库，禁止合并迁移和浏览器用例。-B 与 no:cacheprovider 限制缓存，-q 和 --tb=short 精简报告，-s 显示浏览器输出。依次验证回退、业务与临时回环 HTTPS，结果对照[测试记录](TESTING.md#m141)。遇到拒绝降级先核对测试账号，浏览器异常检查证书、工作目录和构建，勿关闭校验。
+
+<a id="m1-readback"></a>
+## M1 收尾 · 一次只练一个问题
+
+先完成 [学习进度](learning/PROGRESS.md#current) 中未做的步骤。到达本节时，在已有 Linux 环境的 agent 目录执行一次 `PYTHONPATH=. ../.local/agent-linux/bin/python -B tests/compare_linux.py`。这条命令适用于项目内已有该私有解释器的 WSL2。PYTHONPATH 只给本次进程添加项目路径，-B 关闭字节码写入。脚本仅在本地读内核统计与 df，不需要凭证，不启动上报，约 5 秒。
+
+先预测首帧 CPU 应为何值，再对照第二帧与 /proc/stat 的独立计算。CPU、负载和可用内存的读取时刻会有小差异。核心数量、容量、可用网卡的累计计数区间通过校验且进程退出 0 才算本次成功。若失败，先查解释器路径、Linux 权限、挂载范围和设备在两次读取间是否变化。只反馈差异及原因，不贴真实设备标识。
+
+<a id="m2-lab"></a>
+## M2 · 纸面重放一个故障
+
+无需终端或环境改动。用纸笔模拟 30 秒一槽，连续三次失败触发，连续两次成功恢复。示例输入为 0、30、60、90 秒失败，120 秒成功，150 秒缺测，180、210 秒成功。60 秒后人工关闭，每次失败含一次重试。逐行写下连续计数、实测故障、人工状态和新增邮件数。判定时先合并同槽重试，缺测清零连续计数。若提前恢复，检查是否把人工关闭当成恢复，或跨过缺测累计成功。请保留推演表后续核对，个人尚未复演。
+
+## M2 · 真实故障回放
+
+[实测时间线与隔离实验](reviews/M2-recovery.md)。个人实操后补。先从第四次失败的截图解释为何人工关闭与活动故障同时存在，再核对恢复首点与确认时刻。

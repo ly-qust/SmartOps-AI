@@ -9,7 +9,7 @@ PRIVATE = Path(__file__).resolve().parents[2] / ".local"
 DB_DIR = PRIVATE / "db"
 DB_PORT = 13306
 DATABASE = "smartops_dev"
-SCHEMA_HEAD = "0002_monitor"
+SCHEMA_HEAD = "0005_sites"
 
 
 class WrongInstance(RuntimeError):

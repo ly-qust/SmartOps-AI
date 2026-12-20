@@ -1,4 +1,4 @@
-"""Read-only M1.3 check of one Ubuntu-VM research segment and its source rows."""
+"""只读核对最新 Ubuntu-VM 根盘段。M1.7 单段验收须在采集结束后集中登记。"""
 import hashlib
 import json
 import re
@@ -7,6 +7,7 @@ from datetime import timedelta
 from sqlalchemy import text
 
 from app.database import PRIVATE, app_engine, verify_instance
+from app.queries import RANGE_SQL
 from app.security import stamp
 
 
@@ -15,7 +16,7 @@ def require(ok, message):
         raise ValueError(message)
 
 
-def verify():
+def verify(minutes=10):
     with app_engine().connect() as db:
         verify_instance(db)
         archive = db.execute(text("""
@@ -52,15 +53,42 @@ def verify():
                     and r["root"]["filesystem_id"] == manifest["filesystem_id"], "Disk mismatch")
         span = rows[-1].sampled_at - rows[0].sampled_at
         gaps = [(b.sampled_at-a.sampled_at).total_seconds() for a,b in zip(rows,rows[1:])]
-        require(span >= timedelta(minutes=10) and min(gaps) > 0 and
+        require(span >= timedelta(minutes=minutes) and min(gaps) > 0 and
                 max(gaps) <= 1.5 * manifest["period_s"] and not manifest["gaps"],
-                "Insufficient continuous 10-minute coverage")
+                f"Insufficient continuous {minutes}-minute coverage")
         print("Verified VM root archive against MySQL and SHA-256")
         print("samples",len(rows),"bytes",len(data),"unavailable",manifest["unavailable"],
               "capacity_changes",sum(r["capacity_changed"] is True for r in records))
         print("start",manifest["start"],"end",manifest["end"],"span",span.total_seconds(),
               "max_step",max(gaps),"events",[e["type"] for e in manifest["events"]])
+        if minutes == 30:
+            check_run(db, rows)
+
+
+def check_run(db, rows):
+    """比较整次绑定和归档，避免只挑出一段好数据。延时含两端时钟偏差。"""
+    run = db.execute(text("""SELECT a.last_heartbeat_seq,s.id,s.sampled_at,s.received_at,
+        s.cpu_count,s.mem_total_bytes,JSON_LENGTH(s.details,'$.cores') cores,
+        JSON_LENGTH(s.details,'$.blocks') blocks,
+        (SELECT COUNT(*) FROM metric_devices d WHERE d.snapshot_id=s.id) devices
+        FROM agents a JOIN metric_snapshots s ON a.id=s.agent_id
+        WHERE a.public_id=:binding ORDER BY s.sampled_at,s.id LIMIT 1001"""),
+        dict(binding=rows[0].binding)).mappings().all()
+    require(len(run)==len(rows), "Binding and archive counts differ")
+    require(all(r.cpu_count == r.cores and r.blocks and r.devices>=2 for r in run),
+            "Missing device details")
+    delays = sorted((r.received_at-r.sampled_at).total_seconds() for r in run)
+    print("heartbeat high water",run[-1].last_heartbeat_seq,"devices",sum(r.devices for r in run),
+          "cores",run[-1].cores,"blocks",run[-1].blocks,"memory",run[-1].mem_total_bytes)
+    print("arrival seconds min/median/max",delays[0],delays[len(delays)//2],delays[-1])
+    end = run[-1].sampled_at+timedelta(microseconds=1)
+    params = dict(host=rows[0].host_id, start=end-timedelta(minutes=5), end=end)
+    plan = db.execute(text("EXPLAIN "+RANGE_SQL),params).mappings().one()
+    print("5 min query type/key/estimated rows",plan.type,plan["key"],plan.rows)
 
 
 if __name__ == "__main__":
-    verify()
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--minutes", type=int, choices=[10,30], default=10)
+    verify(parser.parse_args().minutes)

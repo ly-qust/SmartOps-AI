@@ -21,7 +21,13 @@ from deploy.vm_lab import REMOTE, RUNTIME, checked_bundle, verify
 # A remote Unix socket avoids dependence on the SSH daemon's GatewayPorts policy.
 # Terminate TLS only at the real API. Bind the TCP end explicitly inside the guest.
 BRIDGE = r"""
-import asyncio, os, stat, sys
+import asyncio, os, stat, sys, signal, time, tempfile
+blocked_until = 0
+
+def disconnect():
+    global blocked_until
+    blocked_until = time.monotonic()+4
+    print("Verified Ubuntu Linux: simulating 4s bridge interruption")
 
 path = sys.argv[1]
 owner = os.lstat(path)
@@ -43,26 +49,38 @@ async def pipe(source, target):
 
 async def connect(reader, writer):
     try:
+        if time.monotonic() < blocked_until:
+            return
         back, forward = await asyncio.open_unix_connection(path)
         await asyncio.gather(pipe(reader,forward),pipe(back,writer),return_exceptions=True)
     finally:
         writer.close()
 
 async def run():
+    asyncio.get_running_loop().add_signal_handler(signal.SIGUSR1, disconnect)
     async with await asyncio.start_server(connect,"127.0.0.1",18443,backlog=8):
-        child = await asyncio.create_subprocess_exec("/bin/sh","-ec",sys.argv[2])
-        return await asyncio.wait_for(child.wait(), 890)
+        with tempfile.TemporaryDirectory(dir=os.path.expanduser("~"), prefix="smartops-test-") as tmp:
+            child = await asyncio.create_subprocess_exec("/bin/sh","-ec",sys.argv[2],cwd=tmp)
+            return await asyncio.wait_for(child.wait(), 2050)
 
 raise SystemExit(asyncio.run(run()))
 """
 
 
-def command(target):
+def command(target, acceptance=False):
     if not re.fullmatch(r"[a-zA-Z0-9_][\w.-]*@[a-zA-Z0-9][\w.-]*", target):
         raise ValueError("Expected authorized user@host")
     sock = "/tmp/smartops-m13-" + secrets.token_hex(16) + ".sock"
     ca = hashlib.sha256((PRIVATE/"tls/ca.pem").read_bytes()).hexdigest()
     script = REMOTE.replace("CA_HASH",ca).replace("RUNTIME",RUNTIME)
+    if acceptance:
+        # 只中断本实验桥接。重启后同一身份继续上报。
+        script = script.replace('workspace=$(mktemp -d "$HOME/smartops-m13.XXXXXXXX")','workspace="$PWD"')
+        script = script.replace("--duration 660","--duration 29") + """
+echo "VM system check: $(nproc) $(awk '/MemTotal/ {print $2}' /proc/meminfo) $(df -B1 --output=size / | tail -1)"
+kill -USR1 "$PPID"
+"$py" -B -m smartops_agent --run --duration 1800 --url https://127.0.0.1:18443 --ca .local/tls/ca.pem --state-dir "$workspace/identity"
+"""
     script = script.replace("IFS= read -r ticket", "echo SMARTOPS_LOOPBACK_READY\nIFS= read -r ticket")
     remote = shlex.join(["python3","-I","-B","-u","-c",BRIDGE,sock,script])
     return ["ssh.exe","-T","-o","StrictHostKeyChecking=yes","-o","UpdateHostKeys=no",
@@ -71,8 +89,8 @@ def command(target):
             sock+":127.0.0.1:18000",target,remote]
 
 
-def run(target):
-    log = PRIVATE / "vm-session.log"
+def run(target, acceptance=False):
+    log = PRIVATE / ("m17-session.log" if acceptance else "vm-session.log")
 
     def note(message):
         print(message, flush=True)
@@ -82,9 +100,9 @@ def run(target):
     verify("https://127.0.0.1:18000",PRIVATE/"tls/ca.pem")
     verify("https://127.0.0.1:15173",PRIVATE/"tls/ca.pem")
     pack = checked_bundle()
-    note("SmartOps M1.3 | Ubuntu VM | 660 seconds. Enter SSH password in OpenSSH only.")
-    with subprocess.Popen(command(target), stdin=subprocess.PIPE, stdout=subprocess.PIPE) as ssh:
-        timer = threading.Timer(900, ssh.kill)
+    note("SmartOps Ubuntu VM. Enter SSH password in OpenSSH only.")
+    with subprocess.Popen(command(target, acceptance), stdin=subprocess.PIPE, stdout=subprocess.PIPE) as ssh:
+        timer = threading.Timer(2100 if acceptance else 900, ssh.kill)
         timer.start()
         created = False
         try:
@@ -106,7 +124,7 @@ def run(target):
                     ssh.stdin.close()
                     note("Sent validated agent bundle and public CA via SSH.")
                 elif message.startswith(("Verified Ubuntu Linux", "Expected TLS rejection",
-                                         "VM HTTPS ready:", ".local/tls/ca.pem:")):
+                                         "VM HTTPS ready:", ".local/tls/ca.pem:", "VM system check:")):
                     note(message)
                 elif message.startswith("Lab directory:"):
                     print(message,flush=True)
@@ -127,5 +145,6 @@ def run(target):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target")
+    parser.add_argument("--acceptance", action="store_true")
     args = parser.parse_args()
-    sys.exit(run(args.target))
+    sys.exit(run(args.target, args.acceptance))

@@ -38,6 +38,15 @@ docker volume ls
 Get-NetTCPConnection -State Listen | Where-Object { $_.LocalPort -in 18080,18000,15173,13306 }
 ```
 
+<a id="m141"></a>
+## M1.4.1 升级与回退（仅供授权维护窗口）
+
+本轮只迁移了一次性库。新版就绪检查要求 0003_operator，旧版期望 0002_monitor。切换前核对实例、备份和恢复路径，暂停账号写入，协调后端、前端和迁移版本。不得对现有服务直接热切换。MySQL DDL 不能依赖普通事务回滚。
+
+获授权后在 Windows PowerShell 的项目 backend 目录使用项目虚拟环境的 Python。先用 `python -m alembic current` 确认版本，再用 `python -m alembic upgrade 0003_operator` 修改角色列。核对 current、就绪、旧账号授权和三角色登录。若实例校验或版本不符立即停止。旧客户端可能把运维人员显示成观察者。账号引导工具 `python -m app.admin --help` 可检查 --role 选项，创建时本地交互输入密码，默认仍为管理员。无新增授权管理接口。
+
+回退前停止账号写入，核实所有运维人员账号（含禁用账号）已按单独审批处置。仍有 operator 时降级主动失败，不自动改角色或删除用户。空缺确认后才可用 `python -m alembic downgrade 0002_monitor`，配套恢复前后端版本并核对旧授权。异常时保留现场并按已验证备份恢复。
+
 - 先核对目标归属、监听端口、卷名和网络名。若存在旧实验，只记录经授权的只读对照方式。禁止复用旧凭证、加入旧网络、接管数据卷或重启目标。未授权时不发任何探测。
 - 如果确认可用，M2 可在相同观察位置对照 Kuma 的时间线与自建检查，M7 比较 Prometheus、Netdata 与自研指标的范围和单位，Grafana 用于人工核对图表。未发现时使用隔离实验目标，不补造原有环境。
 
@@ -116,3 +125,25 @@ sha256sum .local/tls/ca.pem
 curl --noproxy '*' --cacert .local/tls/ca.pem -i https://127.0.0.1:18443/health/ready
 curl --noproxy '*' --cacert .local/tls/ca.pem --resolve wrong.invalid:18443:127.0.0.1 https://wrong.invalid:18443/health/ready
 ```
+
+## M1 历史版本 · 0004_assets
+
+上文 0003_operator 为历史升级步骤。本版使用项目专库 MySQL 8.4、单 API、独立前端和按需独立归档进程。应用账号由 [app.grants](../backend/app/grants.py) 在匹配项目专库 UUID 后配置。已有环境不要重建容器或重新初始化数据库。
+
+1. 授权维护时先停本项目写入，确认实例标记、备份校验和可恢复路径。Windows PowerShell 在 backend 目录执行 `.\.venv\Scripts\python.exe -B -m alembic current`，只读检查当前版本。-B 禁写字节码，-m 按模块运行。实例不符或出现未知版本立即停止。
+2. 仅在确认迁移时运行 `.\.venv\Scripts\python.exe -B -m alembic upgrade 0004_assets` 和 `.\.venv\Scripts\python.exe -B -m app.grants`。前者执行迁移序列，后者调整专库运行权限。再次 current 应为 0004_assets。DDL 若部分成功，应先对照实际表结构修复，不能盲目 stamp 或覆盖已有库。
+3. API 从 backend 目录运行 `.\.venv\Scripts\python.exe -B -m app`，前端从项目根加载 `. .\deploy\node24.ps1`，再进 frontend 运行 `npm run dev`。仅在没有同一监听器时启动，两个独立终端，Ctrl+C 收尾。项目根运行 `.\backend\.venv\Scripts\python.exe -B deploy/check_tls.py` 核对两端健康、信任链和主机名拒绝。失败时核查端口、开发证书、专库、迁移及账号权限。
+4. 同一台 Linux 上也使用同一 Agent。注册和上报沿用 M1.3 的地址、受信 CA 及属主私有目录。更换周期需先停 Agent，撤销绑定后再调整和重新接入。轮换仅用已有身份和相同 URL，将首次注册参数换为 `--rotate-stdin`，从安全通道向标准输入送入短期轮换码，不能与 `--enroll-stdin` 同用。
+5. Windows PowerShell 项目根运行 `.\backend\.venv\Scripts\python.exe -B -m experiments.scheduler --once` 会写入私有归档并登记至多 1000 个待办。去掉 --once 后立即运行并每 60 秒再查，满批仅等 1 秒，Ctrl+C 结束。0 表示单轮成功，2 表示另一个持锁，1 表示失败。常驻失败按 5、10、20 秒退避后退出。排查目录权限、磁盘余量和数据库可达性。单进程模式不自动安装服务、清理数据或删除文件。
+6. 仅在隔离副本验证降级。已有角色、扩展快照、归档状态或授权变更时降级保护将阻止有损回退。开发原库已有扩展数据，需要回退时保留现库，另建隔离实例恢复升级前备份，核对增量及损失窗口并重新授权后再切换。备份哈希不等于恢复演练。
+
+<a id="m2-cutover"></a>
+## M2 内部部署与回退
+
+首次隔离回归后已另行获准升级开发专库，见[切换报告](reviews/M2-live.md)。M2 代码要求 0005_sites，旧库为 0004_assets。**不要在原库仍为旧版本时直接重启新版 API。** 下列步骤只适用于另获授权的维护窗口或独立副本。所有终端使用项目私有工具链。未授权站点与收件人不得配置。
+
+1. Windows PowerShell 项目根按 M1 流程复核专库身份、离线备份及恢复路径。停止本项目写入，再进 backend，使用 `.\.venv\Scripts\python.exe -B -m alembic current` 确认起点，执行 `.\.venv\Scripts\python.exe -B -m alembic upgrade 0005_sites` 和 `.\.venv\Scripts\python.exe -B -m app.grants`。前者添加 7 张表，后者仅调整本项目运行账号 DML。再次 current 应显示 0005_sites。若不符停止切换，检查目标实例、迁移日志及部分成功 DDL。
+2. 参考 [脱敏配置](../deploy/sites.example.json) 在私有 .local 目录另备候选文件。示例域名不可用。每项使用真实获授权的 ASCII 主机名、小写别名、端口、固定路径、实际位置和全部许可 IP。若需自签 CA 可设 ca 为本机绝对路径。邮件采用 smtps，默认不提供账号，需认证时从本地安全输入配置 username、password。一个 route 指向一个邮箱或预设邮件组。不要将候选文件放进版本库，限制系统文件权限。
+3. Windows PowerShell 的 backend 目录执行 `.\.venv\Scripts\python.exe -B -m app.site_config ../.local/candidate.json`。只校验格式和 CA，不发请求。确认数量和接收范围，保留旧配置的受限备份。再加 --apply 才原子替换 .local/sites.json。若显示 Invalid，检查文件权限、地址、认证和证书。不要直接编辑生效文件。改变出口身份后旧计划会拒绝执行，不能靠重用别名扩大授权。
+4. 按上文启动匹配的 API 与前端，在另一个 backend 终端运行 `.\.venv\Scripts\python.exe -B -m app.site_worker`。进程会真实访问核准网站并投递已启用邮件。--once 只处理一轮到期工作，常驻模式用 Ctrl+C 结束。不安装系统服务。网站监控 → 添加网站 → 选择目标、关联主机和邮件组 → 核对检查时间线、收件箱与恢复。检查停滞时依次核对版本、进程、授权策略、解析结果、证书和系统时间。
+5. 卸载时先停网站调度进程、核对发送中及待发邮件，保留私有配置与数据库备份，再停项目进程。不得删除原数据卷。仅空计划库允许受控回退至 0004_assets，命令为后端同一解释器运行 -m alembic downgrade 0004_assets。已有计划会触发保护，应保留现库，另开副本恢复旧备份并确认回退损失窗口，配套回退前后端。当前没有一键生产卸载或公网安装验证。

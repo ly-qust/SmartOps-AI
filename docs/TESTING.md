@@ -302,3 +302,76 @@ Windows 本地 Node 24.24.0、npm 11.21.3。[命令与复验步骤](LABS.md) 使
 | 历史证据只读重核 | 本地 5 段 JSONL 的行数、摘要均与各自 manifest 一致。Agent 四段按段检查批次唯一、时间有序及文件系统身份。VM 44 点跨度 645.094506 秒，最大步长 15.009837 秒。WSL2 分段 42、7、45 点，最大步长分别为 15.001441、29.311609、53.452565 秒，不当成无缺口连续采样。另有 L1 四点。VM 运行 660 秒、220 条设备与逐行 SQL 对照沿用 12 月 18 日记录，未重查原库 |
 
 收尾核对测试容器标签无残留，两次回环 HTTPS 端口无监听，原项目 MySQL 仍为 exited。未登录独立 VM、改动原库、执行长测、真实跨机断联或灾备。
+
+## 2026-12-19 · M1.4.1 开发前实验
+
+助手在 Windows PowerShell 执行[权限交集实验](LABS.md#m14-access)，A read 为 True，其余三项为 False。只验证教学示例，不计入作者掌握等级或产品测试。未运行迁移、服务或产品回归。
+
+<a id="m141"></a>
+## 2026-12-19 · M1.4.1 隔离验收
+
+Windows PowerShell、项目 Python 3.12.13、Node 24.24.0、npm 11.21.3、Edge、本地 MySQL 8.4 镜像。[复验命令](LABS.md#m141-regression) · [源码复审](reviews/M1.4.1.md)。原库未迁移。
+
+| 检查 | 实际结果 |
+| --- | --- |
+| [旧用户与迁移](../backend/tests/isolated_roles.py) | 单独 1/1，13.16 秒。0002 上创建两种角色和授权，升级、回退、再升级后主键、登录名、角色与授权不变。有运维人员时回退被拒，版本仍就绪 |
+| 后端 | 61 通过、7 跳过，22.52 秒。未开启本轮未授权的终止连接与暂停数据库实验。测试含无会话、无授权、分页统计、详情和指标越权、创建与签发撤销拒绝、拒绝审计、同会话降权与禁用、撤权提交后并发读取 |
+| 前端 | Vitest 4/4，类型检查和生产构建通过。趋势分块 509.23 kB 仍提示体积。Edge 隔离响应 7/7，19.5 秒，含收缩名单后历史失败和弹窗降权 |
+| HTTPS 综合 | 独立 pytest 1/1，27 秒，内含 Edge 6/6，12.7 秒。合成主机与临时账号经真实 FastAPI 和 MySQL，3 个角色登录、健康页两宽度、历史与退出通过。不可信根与错误主机名被拒。截图为测试数据，浏览器使用现有开发叶证书公钥限定 |
+
+[管理员，两台](../output/previews/m1.4.1/admin.png) · [运维人员，一台](../output/previews/m1.4.1/operator.png) · [只读观察者，一台](../output/previews/m1.4.1/viewer.png)。一次组合命令因工作目录错误未启动测试，纠正后执行以上复验。未连接真实主机，未测其他浏览器、手机真机、授权变化中的在途事务强制中断及高负载。
+
+<a id="m1-final"></a>
+## 2026-12-19 至 20 · M1 工程回归
+
+本轮作者批准继续完成 M1。仅对本项目专库执行升级。核对实例标记与容器身份后保留 0002 备份（215057 字节，校验摘要，未恢复演练），升级到 0004_assets，补充受限 DML。升级前后 2 台主机、5 个账号、138 条快照数量相同。下列破坏性故障模拟均在一次性实例进行，未暂停项目库。
+
+| 核验范围 | 已执行命令和结果 |
+| --- | --- |
+| 依赖 | Windows CPython 3.12.13 和项目 Node 24.24.0、npm 11.21.3。在全新私有临时目录复制清单与锁文件，两个 Python 工程分别 uv sync --locked --offline，前端 npm ci --offline --ignore-scripts --no-fund --no-audit 和 npm run build 成功。使用本机缓存，非空机器联网安装 |
+| 数据库 | Windows PowerShell 的 backend 目录用项目虚拟环境 python -B -m pytest -p no:cacheprovider --isolated-mysql --mysql-faults -q，70 通过。包括隔离断连、并发批次、撤销、同票并发兑换、授权变化、管理员互降、扩展校验、心跳超时与恢复。另以 --isolated-mysql tests/isolated_roles.py 独立运行 1 通过，验证空库降级、保留既有授权升级和有数据时的降级拒绝 |
+| Agent | WSL2 的 agent 目录用 Linux 私有 Python -B -m pytest tests -p no:cacheprovider -q，38 通过。CLI 测试曾改变日志等级导致队列日志多一行 INFO，定位并恢复夹具后原断言通过。轮换本地文件替换用 HTTPX 隔离响应，服务端验证用 MySQL 真事务 |
+| 设备 | [真实对照脚本](../agent/tests/compare_linux.py) 在 WSL2 采样，CPU 0.643310% 对照 /proc/stat 0.643182%，负载首值 0.385742 对照 0.39。可用内存均为 5738864640 B，根盘与 df 均为 1081101176832 B。20 核、6 个接口计数落在独立读取区间，31 个块设备名称匹配。另将两次真实采样中的第二帧交给后端 Snapshot 校验成功。未逐一对照每个块设备延迟 |
+| 浏览器 | 在根目录加载 deploy/node24.ps1 后进入 frontend，npm test 4 通过，npm run build 成功。Trend 异步包 509.47 kB 有体积警告。Playwright Edge 单 worker 跑 e2e/monitor-states.spec.ts，7 个故障夹具通过。独立运行后端 --isolated-mysql tests/isolated_web.py -s，1 通过，内部 HTTPS Edge 7 个用例通过。生命周期用例改为新建独立资产，修正窄屏画布尺寸检查后复跑通过。Windows 偶见 Uvicorn 测试进程优雅关闭超时报 Cancel 0，线程退出断言通过 |
+| 归档调度 | 隔离 Web 套件用临时文件和一个合成批次。验证外部锁竞争、休眠中第二实例、注入写入错误、虚拟等待 5/10/20 秒、恢复登记 1 条、重跑零条及 SHA-256。未进行已发布文件损坏恢复或长期容量测试 |
+| 真实权限 | 新建临时观察者，初始可见 0 台。授权 VM 后只见该台且能读取最新明细。另一台 WSL2 的详情、短窗、最新均 404。撤回 VM 授权再查 404，禁用账号再查会话 401。账号保留停用记录。第一次脚本重复进入已打开的 HTTPX 客户端而中止，改用 closing 后完成 |
+
+[隔离账号管理](../output/previews/m1-final/access.png) · [合成单点概览](../output/previews/m1-final/overview.png) · [归档移动端](../output/previews/m1-final/archived-mobile.png)。这些截图仅用于交互验收。真实机信息、账号材料及实机截图留在 Git 忽略的 .local。
+
+### M1.7 · 独立 Ubuntu 联调记录
+
+- Windows 项目 backend 目录执行 `python -B -m tests.vm_session --acceptance <已授权用户@独立Ubuntu>`，使用项目解释器。仅在已核实指纹、私有回环环境和授权时运行。通过 OpenSSH 私有反向套接字传递 TLS，虚拟机仅监听回环 18443。证书链和 IP SAN 正向通过，非受信 CA 与错误名称拒绝，Linux 自检 ready。没有修改系统网络、SSH 策略或原有实验服务。
+- 先运行 29 秒采 2 帧，同一身份重启后限时 1800 秒再采 120 帧。间隔 15 秒，期望共 122。启动第二段时仅阻断测试桥接 4 秒。第三批到达耗时 7.027055 秒，下一批 0.008620 秒。首段与重启后首帧 CPU 均为空。心跳序号最终高水位 122，不能据此断言每个心跳均送达。设备临时进程经 SSH 返回 0，临时管理员停用。没有再次登录远端检查文件系统残留。
+- UTC 2026-12-19 15:35:48.449166 至 16:06:04.926037，整次绑定跨度 1816.476871 秒，最大相邻间隔 15.089620 秒。唯一批次 122，设备 610，扩展快照 122。CPU 2 核，内存 4051046400 B 对照 3956100 KiB，根盘 df 为 52518420480 B，末帧 26 个块设备。到达时间差最小 0.007412 秒，排序上中位 0.016321 秒，最大 7.027055 秒，含时钟差。
+- 结束后 Windows 项目根用后端解释器两次执行 `-B -m experiments.scheduler --once`，先登记 122 条、1 段，再登记 0。backend 目录 `python -B -m tests.verify_vm --minutes 30` 确认该绑定全部行与清单、JSONL、SHA-256 对应，43431 字节、无缺口、无不可用根盘点、无容量变化。5 分钟 EXPLAIN 为 range，ix_host_time，估算 20 行。此验证器针对最新单段实验，不用于验证多个分段拼接。
+- Edge 通过 Vite 的在线切换、历史、数值、自动更新和退出。另在回环临时 HTTPS 进程验证最终概览 5 张图、排名及真实设备明细。回访时距结束超过 12 小时，已验证离线、陈旧、当前空窗、按原时间查询持久化批次及移动端。随后管理员撤销本轮绑定返回 204，核对设备与凭证撤销时间、历史绑定标识、状态回到未知，临时账号在用数为 0。
+- 本项目 API 已重新加载新版本。18000 与 15173 的 live、ready 各 200，错误名称和非信任链均拒绝。原项目 MySQL 与数据卷保留。没有长期部署 Agent 或常驻调度，没有启用自动删除。
+
+<a id="m2"></a>
+## M2 网站与告警 · 2026-12-20
+
+Windows PowerShell，在仓库根执行 `. .\deploy\node24.ps1` 载入项目 Node 24。以下按目录分组，后端每行使用前缀 `.\.venv\Scripts\python.exe -B -m pytest -p no:cacheprovider --isolated-mysql -q --tb=short`，-B 和 no:cacheprovider 避免缓存，短追踪保留失败定位。涉及新建和回收临时 MySQL 8.4、测试身份、回环目标和本地邮件接收器，复演前重新确认隔离授权，原库不参与。先构建前端再做浏览器联调。
+
+|目录|命令或追加参数|最后实测|
+|---|---|---|
+|frontend|npm run build|通过，Trend 块 509.47 kB，构建体积警告仍在|
+|frontend|npm test|5 通过|
+|frontend|node node_modules/@playwright/test/cli.js test e2e/monitor-states.spec.ts --output ../.local/m1-states --workers=1|单进程 M1 状态夹具 7 通过|
+|backend|不追加|68 通过，7 跳过，31.33 秒。本轮未启用 --mysql-faults，未重做 M1 破坏性故障实验|
+|backend|tests/isolated_roles.py|1 通过，13.38 秒，独立权限与迁移回退验证|
+|backend|tests/isolated_sites.py -s|1 通过，23.62 秒，内含 Edge 用例 1 通过|
+|backend|tests/isolated_clock.py -s|1 通过，164.30 秒，-s 显示逐槽进度|
+
+时钟实验用真实调度循环、临时数据库、HTTPS 和本地 SMTP，管理请求走进程内 ASGI。六次观察约在 0.56、30.98、60.53、90.44、120.34、150.67 秒。前四槽最终 503，后两槽 200，含重试共 10 个不同请求标识。第三槽触发，人工关闭后仍未恢复，第六槽确认恢复，同一故障记录，实收两封。EXPLAIN 返回 ref / probe_id，小样本按站点索引查找，未证明长历史下的范围扫描性能。
+
+浏览器通过回环 HTTPS 访问实际构建产物和 API，使用隔离测试身份与明确标识的合成主机指标，网站响应由本地服务真实返回。覆盖建站、授权、确认、备注、关闭、持续故障、角色隔离与 390px 布局。见[网站](../output/previews/m2/site.png)、[告警](../output/previews/m2/incident.png)、[手机](../output/previews/m2/mobile.png)。原 M1 全套角色浏览器场景未重跑。
+
+test_sites.py 另用受控时间覆盖并发领取、截止点、迟到与超窗、缺测、策略拒绝、重定向、证书错误、重试与投递失败。test_monitor.py 核对相邻窗口、同刻数据及文件系统变化。失败时先核对 Docker、私有解释器、前端 dist、Edge 和测试时钟，再按[复审](reviews/M2.md)区分测试环境与业务问题。未连接实际业务站、外部收件人或原库。
+
+## M2 原环境 · 2026-12-20
+
+[原库切换、逐槽结果和 Edge 截图](reviews/M2-live.md)。14 表恢复及副本升级回退通过，原库已升至 0005_sites。真实 Ubuntu Nginx 首四槽均 HTTP 200，退掉临时账号后第五槽仍成功。此次为运行验收，未改产品代码，未重跑全套自动化测试。
+
+## M2 真实故障与恢复 · 2026-12-20
+
+[专项报告、命令与 Edge 截图](reviews/M2-recovery.md)。临时入口正式轮 30 秒间隔，7 次检查、11 次请求、1 个事件、2 封本地实收。首次试跑退出失败已修复。正式 1 项通过，另有网站专项 4 项及前端 5 项通过，构建通过。

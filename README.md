@@ -2,21 +2,23 @@
 
 SmartOps AI 是自主研发、面向个人开发者、运维初学者和小团队的 Linux 智能运维产品，目标是支持真实部署、长期维护和开源发布。从真实监控起步，逐步把服务告警、基于证据的诊断、资源预测和审批式自动化接入同一套权限与审计体系。
 
-**M1.3 已打通独立 Ubuntu 虚拟机到 Windows 的监控链路，等待作者验收。** 真实 Agent 经临时 SSH 反向转发和 HTTPS 上报至 FastAPI。开发机通过 MySQL 8.4 与 Vue 监控台读取同一批数据。WSL2 与 VM 数据分开登记，未启用长期采集，未进入 M1.4。
+**M2 已升级本地开发专库并接入 Ubuntu Nginx，待作者验收。** [审查和限制](docs/reviews/M2.md) · [实测记录](docs/TESTING.md#m2) · [部署与回退](docs/DEPLOYMENT.md)。[原环境切换与实测](docs/reviews/M2-live.md)。
+
+**M1 已由作者确认验收。** [本轮证据](docs/TESTING.md#m1-final) 覆盖授权管理、资产归档、设备轮换、明细、概览及独立 Ubuntu 30 分钟联调。 真实 Agent 经临时 SSH 反向转发和 HTTPS 上报至 FastAPI。开发机通过 MySQL 8.4 与 Vue 监控台读取同一批数据。WSL2 与 VM 数据分开登记，未启用长期采集。
 
 **完整产品评审**　[需求分析与系统设计](docs/PRD.md) 覆盖 [16 个功能模块](docs/PRD.md#p2)、[架构与设计理由](docs/PRD.md#p33)、[自然语言诊断实例](docs/PRD.md#p35)、[成熟工具整合边界](docs/PRD.md#p38)、[阶段对照](docs/PRD.md#p39) 和 [AI-0 阶段出口](docs/PRD.md#p40)。文中的目标能力与 [现有实现](docs/PRD.md#p31) 分开说明。
 
 [评审修订稿 02](docs/PRD.md#p1) 附 [逐条意见处置表](docs/reviews/PRD-02.md)，区分现有实测、近期承诺草案和长期候选。M2 先验网站故障与邮件，再用单源日志和四个工具评估只读 AI-0。首轮止于人工决定，不依赖应用内变更。可用浏览器本地打开 [离线交互版](output/SmartOps-AI-Requirements.html)，或阅读 [40 页 PDF](output/pdf/SmartOps-AI-Product-Requirements.pdf)。两份均为本次快照，后续需求以 `docs/PRD.md` 为准。
 
-[近期开发规划](docs/PLAN.md) 补充首次私有试用建议。当前保持教学模式，从 [作者学习进度](docs/learning/PROGRESS.md#current) 继续上次实验。查看 [M1.3 独立审查](docs/reviews/M1.3.md) 了解短测能证明什么、队列、交付、[数据库并发幂等](docs/TESTING.md#mysql-concurrency) 、[故障恢复](docs/TESTING.md#mysql-recovery) 和 [撤销竞争](docs/TESTING.md#revoke-race) 的验证范围和待验证项。Agent `--run` 现在仅在至少采到一批且全部确认、没有致命错误时返回 0。自动化调用请核对 [退出码和汇总](docs/CONTRACTS.md#agent-delivery)。
+[近期开发规划](docs/PLAN.md) 补充首次私有试用建议。个人实操后补，从 [作者学习进度](docs/learning/PROGRESS.md#current) 继续上次实验。查看 [M1.3 独立审查](docs/reviews/M1.3.md) 了解短测能证明什么、队列、交付、[数据库并发幂等](docs/TESTING.md#mysql-concurrency) 、[故障恢复](docs/TESTING.md#mysql-recovery) 和 [撤销竞争](docs/TESTING.md#revoke-race) 的验证范围和待验证项。Agent `--run` 现在仅在至少采到一批且全部确认、没有致命错误时返回 0。自动化调用请核对 [退出码和汇总](docs/CONTRACTS.md#agent-delivery)。
 
 [交付报告和截图索引](docs/M1.3-REPORT.md) · [专项学习手册](docs/learning/M1.3.md) · [复现实验](docs/LABS.md) · [网络与权限前提](docs/DEPLOYMENT.md)
 
-12 月 18 日独立虚拟机限时采集已结束。44 个批次和根盘段保留，临时 VM 凭证已撤销，控制台会显示未知状态。没有默认登录密码。核对本机归档可运行 `uv --directory backend run --locked --offline python -m tests.verify_vm`。
+两轮独立虚拟机限时采集已结束。首次 44 个批次，本次 122 个批次与对应根盘段均保留，临时 VM 凭证已撤销，控制台会显示未知状态。没有默认登录密码。核对本机归档可运行 `uv --directory backend run --locked --offline python -m tests.verify_vm`。
 
 ## 快速验证
 
-Windows PowerShell 在项目根执行以下只读检查。原端口已经切换到新版，迁移应为 `0002_monitor`。若 Docker Desktop 尚未启动或项目容器未运行，参考 [双端部署](docs/DEPLOYMENT.md) 和 [L3](docs/LABS.md) 先核对依赖。已有数据卷无需重新初始化。
+Windows PowerShell 在项目根执行以下只读检查。本版代码要求 `0005_sites`。若仍为 `0004_assets` 或更早版本，请先查看[升级与回退说明](docs/DEPLOYMENT.md#m2-cutover)，不要直接切换服务。若 Docker Desktop 尚未启动或项目容器未运行，参考 [双端部署](docs/DEPLOYMENT.md) 和 [L3](docs/LABS.md) 先核对依赖。已有数据卷无需重新初始化。
 
 ```powershell
 docker compose ps
@@ -50,7 +52,7 @@ M0 保留根文档与 `docs/`。M1.1 提前建立 `experiments/`，因为 Linux 
 
 | 首次需要时 | 计划建立的内容 |
 | --- | --- |
-| M1 | 已有 `backend/`、`agent/`、`frontend/`、`deploy/`、`.env.example`、`compose.yaml` 和三个锁文件。现有测试随模块保存，跨模块场景扩展后再独立建 `tests/`，调度入口待开发 |
+| M1 | 已有 `backend/`、`agent/`、`frontend/`、`deploy/`、`.env.example`、`compose.yaml` 和三个锁文件。现有测试随模块保存，跨模块场景扩展后再独立建 `tests/`，根盘调度入口见 [scheduler](experiments/scheduler.py) |
 | M5 | 在 `experiments/` 增加预测实验、配置和结果说明，原始私有数据不入 Git |
 | M8 | `.github/workflows/` 发布前检查，完善镜像、Nginx、升级、备份与恢复手册 |
 

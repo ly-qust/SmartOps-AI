@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from sqlalchemy.exc import SQLAlchemyError
 
 from .database import WrongInstance, app_engine, check_ready
-from . import http, identity, ingest, queries
+from . import http, identity, ingest, queries, management, sites
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +25,7 @@ app = FastAPI(title="SmartOps AI", lifespan=lifespan, docs_url=None, redoc_url=N
               openapi_url=None)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 http.install(app)
-for router in (identity.router, ingest.router, queries.router):
+for router in (identity.router, ingest.router, queries.router, management.router, sites.router):
     app.include_router(router)
 
 

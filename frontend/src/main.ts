@@ -13,6 +13,9 @@ import './console.css'
 
 const router = createRouter({ history: createWebHashHistory(), routes: [
   { path: '/', name: 'overview', component: Dashboard },
+  { path: '/access', name: 'access', component: () => import('./Access.vue') },
+  { path: '/sites', name: 'sites', component: () => import('./Sites.vue') },
+  { path: '/alerts', name: 'alerts', component: () => import('./Sites.vue') },
   { path: '/hosts', name: 'hosts', component: Dashboard },
   { path: '/hosts/:id', name: 'detail', component: Dashboard },
   { path: '/monitor/:id?', name: 'monitor', component: Dashboard },

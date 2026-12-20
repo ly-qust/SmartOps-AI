@@ -1,15 +1,26 @@
 <script setup lang="ts">
 import {ref, computed, onMounted} from 'vue'
 import {useRouter,useRoute} from 'vue-router'
-import {Grid, Monitor, TrendCharts, CircleCheck, Expand, Fold, SwitchButton, Lock} from '@element-plus/icons-vue'
-import {useSession} from './api'
+import {Grid, Monitor, TrendCharts, CircleCheck, Expand, Fold, SwitchButton, Lock, User, Sunny, Moon} from '@element-plus/icons-vue'
+import {roleLabels,useSession} from './api'
+import {Bell,Connection} from '@element-plus/icons-vue'
 const auth=useSession(), router=useRouter(), route=useRoute()
 const login=ref(''), password=ref(''), error=ref(''), loading=ref(true), busy=ref(false)
 const compact=ref(false)
+const dark=ref(localStorage.getItem('smartops-theme')==='dark')
+function theme(){
+  document.documentElement.classList.toggle('darkMode',dark.value)
+  localStorage.setItem('smartops-theme',dark.value?'dark':'light')
+}
+theme()
 const nav=computed(()=>[
   {icon:Grid,label:'综合概览',to:'/',active:route.name==='overview'},
   {icon:Monitor,label:'主机管理',to:'/hosts',active:['hosts','detail'].includes(String(route.name))},
-  {icon:TrendCharts,label:'实时监控',to:'/monitor'+(route.params.id?'/'+route.params.id:''),active:route.name==='monitor'},
+  ...(auth.user?.sites?[
+    {icon:Connection,label:'网站监控',to:'/sites',active:route.name==='sites'},
+    {icon:Bell,label:'告警中心',to:'/alerts',active:route.name==='alerts'}]:[]),
+  {icon:TrendCharts,label:'实时监控',to:'/monitor'+(!route.query.archived&&route.params.id?'/'+route.params.id:''),active:route.name==='monitor'},
+  ...(auth.user?.role==='admin'?[{icon:User,label:'用户与权限',to:'/access',active:route.name==='access'}]:[]),
   {icon:CircleCheck,label:'系统状态',to:'/status',active:route.name==='status'}])
 onMounted(async()=>{
   try{await auth.authenticate()}catch(e){error.value=(e as Error).message.includes('登录已过期')?'':(e as Error).message}
@@ -53,8 +64,9 @@ async function signOut(){
     <div class="work">
       <div class="top"><button aria-label="切换菜单" @click="compact=!compact"><component :is="compact?Expand:Fold"/></button>
       <span>SmartOps AI　/　{{nav.find(n=>n.active)?.label}}</span>
+      <button class="theme" aria-label="切换主题" @click="dark=!dark;theme()"><Sunny v-if="dark"/><Moon v-else/></button>
       <span class="avatar">{{auth.user.login[0].toUpperCase()}}</span>
-      <span>{{auth.user.role==='admin'?'管理员':'观察者'}}</span>
+      <span>{{roleLabels[auth.user.role] ?? '未知角色'}}</span>
       <button aria-label="退出登录" title="退出登录" @click="signOut"><SwitchButton/></button></div>
       <p role="alert" class="danger" v-if="error">{{error}}</p>
       <div class="content"><router-view/></div>

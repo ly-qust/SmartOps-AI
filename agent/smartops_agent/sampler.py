@@ -9,6 +9,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import psutil
+from .details import Details
 
 
 # 快照和心跳用 UTC 标记事件发生时间。计算经过的秒数时另用单调时钟。
@@ -88,6 +89,7 @@ class Sampler:
         self.cpu = None
         self.network = {}
         self.last = None
+        self.details = Details()
 
     # 按网卡分别计算收发速率。关闭自动回绕修正，让 rate() 能识别计数器回退。
     def interfaces(self):
@@ -136,6 +138,7 @@ class Sampler:
 
         ticks, reason = read(lambda: tuple(psutil.cpu_times())[:8])
         set_value("cpu_pct", cpu_delta(self.cpu, ticks) if ticks else (None, reason))
+        previous = self.cpu
         self.cpu = ticks
         set_value("cpu_count", read(lambda: psutil.cpu_count(logical=True)))
         loads, reason = read(os.getloadavg)
@@ -156,6 +159,12 @@ class Sampler:
                 set_value(prefix + "_pct", (None, "unsupported" if total == 0 else reason))
         set_value("uptime_s", read(lambda: float(Path("/proc/uptime").read_text().split()[0])))
         devices = [root_device(), *self.interfaces()]
+        extra = self.details.collect(read, cpu_delta)
+        for index, name in ((0, "user"), (2, "system")):
+            extra[name+"_s"] = ticks[index] if ticks else None
+            extra[name+"_pct"] = None
+            if previous and ticks and metrics["cpu_pct"] is not None:
+                extra[name+"_pct"] = 100*(ticks[index]-previous[index])/(sum(ticks)-sum(previous))
         # 批次号在采样时生成。send_loop() 重试复用整份快照，平台可按设备绑定与批次号查重。
         return dict(schema_version=1, batch_id=str(uuid4()), sampled_at=timestamp(),
-                    interval_s=interval, metrics=metrics, devices=devices, quality=quality)
+                    interval_s=interval, metrics=metrics, devices=devices, quality=quality, details=extra)

@@ -213,7 +213,7 @@ class Reporter:
 
 
 # 由 main() 的上报分支调用。校验状态目录、准备客户端和身份，最终把 run() 的退出码交还入口。
-def launch(directory, url, ca, ticket, duration):
+def launch(directory, url, ca, ticket, duration, rotation=None):
     # 仅真实 Linux 启动路径需要文件锁，离线回执测试不访问身份目录。
     import fcntl
 
@@ -231,4 +231,10 @@ def launch(directory, url, ca, ticket, duration):
         # 复用身份时核对注册站点，避免把原设备凭证发给改配后的其他站点。
         if reporter.state["url"] != url:
             raise ValueError("origin changed")
+        if rotation:
+            reply = http.post("agent/rotate", headers=reporter.headers, json={"ticket": rotation})
+            reply.raise_for_status()
+            reporter.state["token"] = reply.json()["token"]
+            save(path, reporter.state)
+            reporter = Reporter(http, path)
         return reporter.run(duration)

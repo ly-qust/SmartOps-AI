@@ -180,6 +180,27 @@ async def test_duplicate_replay_history(lab):
     assert (await http.get(host)).json()["status"]=="unknown"
 
 
+async def test_adjacent_site_windows(lab):
+    http,_,_=lab
+    host,_,auth=await bind(lab)
+    boundary=utc()-timedelta(seconds=30)
+    ids=[]
+    for i,seconds in enumerate((-15,0,0)):
+        point=fixture_sample()
+        point["sampled_at"]=stamp(boundary+timedelta(seconds=seconds))
+        if i==2:
+            point["devices"][0]["metrics"].update(filesystem_id="b"*32,fs_total_bytes=150)
+        ids.append(point["batch_id"])
+        assert (await http.post("agent/snapshots",json=point,headers=auth)).status_code==201
+    windows=[]
+    for offset in (-30,0):
+        params=dict(start=stamp(boundary+timedelta(seconds=offset)),end=stamp(boundary+timedelta(seconds=offset+30)))
+        windows.append((await http.get(host+"/metrics",params=params)).json()["items"])
+    assert [len(w) for w in windows]==[1,2]
+    assert [r["batch_id"] for w in windows for r in w]==ids
+    assert windows[1][-1]["changes"]==["filesystem","capacity"]
+
+
 async def test_heartbeat_and_staleness(lab):
     http, _, conn = lab
     host, agent, auth = await bind(lab)

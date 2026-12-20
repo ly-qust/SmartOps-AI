@@ -3,16 +3,22 @@ import { ref } from 'vue'
 
 export type Host = {
   id: string; name: string; scope: string; interval_s: number; hostname: string | null
+  group_name:string;tags:string[];notes:string;archived_at:string|null
+  expires_at:string|null;rotation_until:string|null;last_used_at:string|null
   os: string | null; agent_id: string | null; last_seen_at: string | null
   status: 'online' | 'unknown' | 'offline'
 }
 export type Numbers = Record<string, number | null>
 export type Point = {
-  batch_id: string; sampled_at: string; received_at: string; interval_s: number
+  changes?:string[]
+  current_binding?:boolean; batch_id: string; sampled_at: string; received_at: string; interval_s: number
   freshness: 'fresh' | 'stale'; metrics: Numbers; quality: Record<string, string>
+  details?: {quality?:Record<string,string>|null;cores:(number|null)[];blocks:Record<string,Numbers>;mounts:Record<string,Numbers>;ipv4:Record<string,string>
+    processes:number|null;connections:number|null;cached_bytes:number|null;user_s:number|null;system_s:number|null;user_pct:number|null;system_pct:number|null}|null
   devices: Array<{kind:string; device_key:string; metrics: Numbers; quality:Record<string,string>}>
 }
-type Identity = {login:string;role:string;csrf:string}
+export const roleLabels = {admin:'管理员', operator:'运维人员', viewer:'只读观察者'} as const
+export type Identity = {login:string;role:keyof typeof roleLabels;csrf:string;sites?:boolean}
 export class ApiError extends Error {
   constructor(readonly status:number, message:string){ super(message) }
 }
@@ -28,12 +34,17 @@ export const useSession = defineStore('session', () => {
     if (res.status === 401) user.value = null
     if (!res.ok) {
       const reasons:Record<number,string> = {
-        401:'账号或密码错误，或登录已过期', 403:'操作被拒绝，请重新登录',
+        401:'账号或密码错误，或登录已过期', 403:'操作被拒绝，请检查权限或会话状态',
         404:'主机不存在或无访问权限', 409:'名称重复或主机已绑定',
         422:'请检查输入格式与查询范围', 429:'请求过于频繁，请稍后重试',
         503:'数据库暂不可用，请检查系统状态',
       }
-      throw new ApiError(res.status, reasons[res.status] || '请求失败，请检查服务连接')
+      const codes:Record<string,string>={login_taken:'账号已存在',rebind_for_interval:'请先撤销绑定，再调整采集周期并重新注册',expired:'凭证已过期，请撤销后重新注册',self_change:'不能修改自己的账号',
+        binding_changed:'设备绑定已变化，请刷新后重新核对',admin_scope:'管理员已拥有全局读取权限',point_limit:'本次结果超出查询上限'}
+      Object.assign(codes,{invalid_policy:'出口或邮件配置不可用，请检查私有配置',site_exists:'该网站名称或目标已登记',
+        site_busy:'检查进行中或仍有活动故障，暂不能更改规则',already_handled:'处理状态已变化，请刷新',invalid_rights:'请核对账号角色和读取范围'})
+      const code=await res.json().then(data=>data?.error?.code).catch(()=>undefined)
+      throw new ApiError(res.status, codes[code] || reasons[res.status] || '请求失败，请检查服务连接')
     }
     return res.status === 204 ? undefined as T : res.json()
   }
@@ -53,6 +64,7 @@ export function series(points:Point[], key:string, device?:string) {
   for(const p of points) {
     const at = Date.parse(p.sampled_at)
     if(last && at-last > p.interval_s*1500) data.push([last + p.interval_s*1000, null])
+    else if(last && (p.changes?.includes('binding') || (device==='/'&&p.changes?.length))) data.push([(last+at)/2,null])
     const metrics = device ? p.devices.find(d=>d.device_key===device)?.metrics : p.metrics
     data.push([at,metrics?.[key] ?? null])
     last = at

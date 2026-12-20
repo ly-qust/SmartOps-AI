@@ -1,0 +1,22 @@
+{
+  "targets": {
+    "intranet": {
+      "location": "private-office",
+      "scheme": "https",
+      "host": "website.example.invalid",
+      "port": 443,
+      "path": "/health",
+      "ips": ["192.0.2.10"]
+    }
+  },
+  "mail": {
+    "operations": {
+      "mode": "smtps",
+      "host": "mail.example.invalid",
+      "port": 465,
+      "ips": ["192.0.2.20"],
+      "sender": "monitor@example.invalid",
+      "recipient": "operations@example.invalid"
+    }
+  }
+}
