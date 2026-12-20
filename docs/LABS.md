@@ -481,3 +481,7 @@ Set-Location ..
 ## M2 · 真实故障回放
 
 [实测时间线与隔离实验](reviews/M2-recovery.md)。个人实操后补。先从第四次失败的截图解释为何人工关闭与活动故障同时存在，再核对恢复首点与确认时刻。
+
+## M2 收尾
+
+[最小日志个人验收](labs/M2-log-acceptance.md) · [实测与问题](reviews/M2-logs.md)。

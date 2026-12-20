@@ -118,3 +118,7 @@ M1.1 已完成 L1 独立实验。此处保留基础复习路径。用 [Linux pro
 ## M2 · 一次故障为什么可以有多条检查记录
 
 必须能解释请求尝试、计划时隙、故障、人工处理与邮件五种记录的关系。先做[时隙实验](LABS.md#m2-lab)，再从 site_worker.claim → check → complete → transition 读到 site_mail.deliver。会用时间线和投递记录排查缺测、重试与邮件失败。暂时了解事件循环和数据库执行计划细节。见[复盘](reviews/M2.md)。个人实操后补。
+
+## 同一次请求如何证明
+
+先从[个人实验](labs/M2-log-acceptance.md)区分入口 499、探测超时与最终 503，再读 log_reader.read → log_reads.correlate → sites.checks → LogEvidence.vue。必须掌握标识、时隙、身份和证据的区别。会操作限量查询、核对授权与超时。暂只需了解 Nginx 变量和 SQL 优化细节。

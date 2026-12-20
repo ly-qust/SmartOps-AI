@@ -2,7 +2,7 @@
 
 SmartOps AI 是自主研发、面向个人开发者、运维初学者和小团队的 Linux 智能运维产品，目标是支持真实部署、长期维护和开源发布。从真实监控起步，逐步把服务告警、基于证据的诊断、资源预测和审批式自动化接入同一套权限与审计体系。
 
-**M2 已升级本地开发专库并接入 Ubuntu Nginx，待作者验收。** [审查和限制](docs/reviews/M2.md) · [实测记录](docs/TESTING.md#m2) · [部署与回退](docs/DEPLOYMENT.md)。[原环境切换与实测](docs/reviews/M2-live.md)。
+**M2 网站监控与告警已由作者验收。最小日志已通过隔离联调，等待[亲自复演](docs/labs/M2-log-acceptance.md)。** [测试报告](docs/reviews/M2-logs.md) · [审查和限制](docs/reviews/M2.md) · [实测记录](docs/TESTING.md#m2) · [部署与回退](docs/DEPLOYMENT.md)。[原环境切换与实测](docs/reviews/M2-live.md)。
 
 **M1 已由作者确认验收。** [本轮证据](docs/TESTING.md#m1-final) 覆盖授权管理、资产归档、设备轮换、明细、概览及独立 Ubuntu 30 分钟联调。 真实 Agent 经临时 SSH 反向转发和 HTTPS 上报至 FastAPI。开发机通过 MySQL 8.4 与 Vue 监控台读取同一批数据。WSL2 与 VM 数据分开登记，未启用长期采集。
 
@@ -18,7 +18,7 @@ SmartOps AI 是自主研发、面向个人开发者、运维初学者和小团�
 
 ## 快速验证
 
-Windows PowerShell 在项目根执行以下只读检查。本版代码要求 `0005_sites`。若仍为 `0004_assets` 或更早版本，请先查看[升级与回退说明](docs/DEPLOYMENT.md#m2-cutover)，不要直接切换服务。若 Docker Desktop 尚未启动或项目容器未运行，参考 [双端部署](docs/DEPLOYMENT.md) 和 [L3](docs/LABS.md) 先核对依赖。已有数据卷无需重新初始化。
+Windows PowerShell 在项目根执行以下只读检查。本版代码要求 `0006_log_reads`，原项目仍为 `0005_sites`。请先查看[升级与回退说明](docs/DEPLOYMENT.md#log-source)，不要直接切换服务。若 Docker Desktop 尚未启动或项目容器未运行，参考 [双端部署](docs/DEPLOYMENT.md) 和 [L3](docs/LABS.md) 先核对依赖。已有数据卷无需重新初始化。
 
 ```powershell
 docker compose ps

@@ -147,3 +147,25 @@ sequenceDiagram
 调度器每 0.5 秒查询到期计划，最多并发八个网站检查和一条邮件发送。不同进程竞争时先锁计划，再核对时隙。网络 IO 在事务外完成，不持有 MySQL 连接。检查唯一键防重，活动故障生成列加唯一约束，转换与邮件待办同事务提交。长时间停止时合并记录错过的时隙，保留数量及边界，不补打请求。页面在调度逾期时标未知，历史缺口在恢复调度后登记。
 
 [网站 API](../backend/app/sites.py) 和 [调度器](../backend/app/site_worker.py) 共用 MySQL。绑定主机只提供时间关联，不证明故障因果。网站可独立运行。上游状态预留为空，最小日志与 AI-0 未启动。
+
+## 最小日志 · M2 收尾
+
+```mermaid
+sequenceDiagram
+    participant UI as 网站或告警页
+    participant API as 平台
+    participant DB as MySQL
+    participant A as 只读 Agent
+    participant N as 入口 access.log
+    UI->>API: 授权主机、来源、检查 ID
+    API->>DB: 复核身份、绑定与权限，去重建单
+    A->>API: HTTPS 主动领取
+    API-->>A: 租约、来源、时窗、尝试标识与最终码
+    A->>N: 本地固定路径限量读取
+    A->>API: 只交付选中的五字段
+    API->>DB: 再核权，保存判定与受限引用
+    UI->>API: 查询状态或取消
+    API-->>UI: 复核发起会话并返回判定
+```
+
+[读取器](../agent/smartops_agent/log_reader.py) 使用单独进程，主采集进程无需等待文件 I/O。线上建议独立低权限用户，只读当前绑定的私有身份与预筛副本。API 在 [log_reads](../backend/app/log_reads.py) 管理租约和校验，[Sites](../frontend/src/Sites.vue) 与 [LogEvidence](../frontend/src/LogEvidence.vue) 按检查展示。原网站监控、邮件和故障状态不依赖日志。

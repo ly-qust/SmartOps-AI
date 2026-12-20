@@ -196,3 +196,9 @@ quality 保存缺失字段的原因映射，不能覆盖数值列。kind 限定 
 | POST /alerts/{aid}/ack、note、close | 路径末段对应独立权限。提交 note（1～512 字符，不能全空白）。记录操作者与时间。关闭后重复变更拒绝 |
 
 [迁移](../backend/migrations/versions/0005_sites.py) 将每个监测项与一套当前规则放在 probes，probe_hosts 关联零至多台主机，probe_grants 为独立授权。site_checks 唯一键为监测项、位置、计划时刻。alerts 按未恢复的监测项限制唯一，alert_events 追加写。notification_outbox 对事件、转换、渠道、接收范围唯一。网站和通知配置依据部署端摘要重新核验，不把私有密钥复制到业务表。
+
+## 0006_log_reads · 上述单源协议的实际落地
+
+上文只读取证路由已实现。来源由本地配置指定，申请体仅 source 与 check_id，身份取当前用户和会话，检查必须有最终标识。按会话、来源绑定、检查去重未完成请求。单会话最多 4 个有效请求。领取仅 logs.tail，空队列 204，任务截止 40 秒、租约 15 秒、最多两次。时窗为时隙开始前 5 秒至截止后 5 秒，右端不含。读取超时与租约超时分别记录。过期在下一次领取、查询或交付时判定。
+
+返回体仅 lease_id、observed_at、status、entries，截断以 status=truncated 表示。单次 64 KiB 上限、最多 64 行。每行只接收 at、source、request_id、status、upstream。原始行不落库。相同租约与摘要成功重放返回 204，冲突、旧租约或过期返回 409，无权不交付。只保留判定、摘要与已核对的时间和上游状态等证据元数据。checks 增加 incident_id、phase、source 与 log_ref，未授权时来源、引用及上游为空。Agent 回传不接收由客户端声明的事件归属。

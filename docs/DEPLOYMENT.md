@@ -147,3 +147,16 @@ curl --noproxy '*' --cacert .local/tls/ca.pem --resolve wrong.invalid:18443:127.
 3. Windows PowerShell 的 backend 目录执行 `.\.venv\Scripts\python.exe -B -m app.site_config ../.local/candidate.json`。只校验格式和 CA，不发请求。确认数量和接收范围，保留旧配置的受限备份。再加 --apply 才原子替换 .local/sites.json。若显示 Invalid，检查文件权限、地址、认证和证书。不要直接编辑生效文件。改变出口身份后旧计划会拒绝执行，不能靠重用别名扩大授权。
 4. 按上文启动匹配的 API 与前端，在另一个 backend 终端运行 `.\.venv\Scripts\python.exe -B -m app.site_worker`。进程会真实访问核准网站并投递已启用邮件。--once 只处理一轮到期工作，常驻模式用 Ctrl+C 结束。不安装系统服务。网站监控 → 添加网站 → 选择目标、关联主机和邮件组 → 核对检查时间线、收件箱与恢复。检查停滞时依次核对版本、进程、授权策略、解析结果、证书和系统时间。
 5. 卸载时先停网站调度进程、核对发送中及待发邮件，保留私有配置与数据库备份，再停项目进程。不得删除原数据卷。仅空计划库允许受控回退至 0004_assets，命令为后端同一解释器运行 -m alembic downgrade 0004_assets。已有计划会触发保护，应保留现库，另开副本恢复旧备份并确认回退损失窗口，配套回退前后端。当前没有一键生产卸载或公网安装验证。
+
+<a id="log-source"></a>
+## 最小日志 · 仅供另获授权的安装窗口
+
+开发原库仍为 0005_sites。个人验收走[临时环境](labs/M2-log-acceptance.md)。不要直接用新版 API、调度器或旧版 head 指令切换原库。正式升级先重做当时的备份与副本恢复演练，停止本项目写入和调度，确认实例与版本，再在 Windows PowerShell 的 backend 目录以项目解释器依次执行 `-m alembic upgrade 0006_log_reads`、`-m app.grants`、`-m alembic current`。新增 log_reads 与其应用 DML。核对 0006_log_reads、就绪与旧网站读回后再配套启动。非空读取记录阻止降级，须保留现库另走副本恢复，禁止自动覆盖。
+
+1. 在可信入口参考 [Nginx 模板](../deploy/nginx-access.example.conf) 配置独立五列 access.log，别名 entry。保持原日志及轮转，审批后再验配置和重载。不得用默认 combined 日志代替。只读用户只获此文件或筛选副本及父目录遍历权。与平台时钟对齐。
+2. 平台私有 .local/log-source.json 使用以下结构。三个 UUID 来自实际 probes、hosts、agents 的 public_id，readers 为 users.id 的数字数组，须同时拥有该站点和主机读权。尖括号为占位。用受限权限、原子替换，缺失或不合法时关闭入口。
+```json
+{"source":"entry","probe_id":"<网站UUID>","host_id":"<主机UUID>","agent_id":"<当前Agent UUID>","readers":[1]}
+```
+3. Linux 目标机普通用户在 agent 目录使用项目解释器，命令模板为 `.venv/bin/python -B -m smartops_agent.log_reader --state-dir <已注册身份目录> --ca <CA文件> --source entry --directory <日志目录>`。本机从 identity.json 读取已绑定的 HTTPS 地址与令牌，独立进程每 5 秒加抖动领取一次。只读指定目录下的 access.log，Ctrl+C 停止本进程，不影响采样。无权时先核对 ACL、活动身份和配置，不提权。路径和参数占位替换后才可执行。
+4. 文件从尾部最多读取 1 MiB、4096 行、2 秒，最多回传 64 个匹配条目。覆盖不足、读中轮转、超时、无权限与零命中分开提示。以上步骤本轮未对真实 Ubuntu 或原库执行。

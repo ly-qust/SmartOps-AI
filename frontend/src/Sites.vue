@@ -6,6 +6,7 @@ import {ElMessageBox} from 'element-plus'
 import {useSession,ApiError,statuses,type Identity,type Point} from './api'
 import {labels,collect,type Site,type History,type Incident,type Detail} from './sites'
 import SiteSettings from './SiteSettings.vue'
+import LogEvidence from './LogEvidence.vue'
 
 const Trend=defineAsyncComponent(()=>import('./Trend.vue'))
 const auth=useSession(),route=useRoute(),router=useRouter()
@@ -215,8 +216,10 @@ async function act(action:string){
 <summary>{{date(r.scheduled_at)}}　<b :class="r.decision">{{labels[r.decision]}}</b> · {{r.attempts.at(-1)?.status??labels[r.reason]??'—'}}　{{r.attempts.at(-1)?.ms??'—'}} ms
 <span v-if="r.late">{{r.late==='history'?'迟到 · 仅历史':'超窗拒收'}}</span>
 <span v-if="r.gap_count>1">缺测 {{r.gap_count}} 个时隙</span></summary>
-<p>检查 #{{r.id}} · 规则 v{{r.version}} · {{labels[r.reason]}} · 接收 {{date(r.received_at)}} · 上游状态 {{r.upstream_status??'无证据'}}</p>
+<p v-if="r.incident_id && r.phase"><router-link :to="{path:'/alerts',query:{aid:r.incident_id}}">事件 #{{r.incident_id}} · {{labels[r.phase]}}</router-link></p>
+<p>检查 #{{r.id}} · 规则 v{{r.version}} · {{labels[r.reason]}} · 接收 {{date(r.received_at)}}<template v-if="r.log_ref"> · 已核对上游 {{r.upstream_status??'无证据'}}</template></p>
 <p v-for="(a,i) in r.attempts" :key="a.request_id">{{i+1===r.attempts.length?'最终':'尝试 '+(i+1)}} · {{labels[a.reason]}} · {{a.status??'—'}} · {{a.ms}} ms · {{a.request_id}}</p>
+<LogEvidence v-if="history.source && r.final_request_id" :key="history.source.source+history.source.host_id+r.id" :source="history.source" :row="r"/>
 </details></div>
 </section>
 </template>
