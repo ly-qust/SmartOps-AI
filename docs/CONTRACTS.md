@@ -46,6 +46,8 @@ HTTPS 同源前缀 `/api/v1`，JSON 写入必须带长度，最大 1 MiB。错�
 
 ### 只读取证协议草案 · 最小日志起用
 
+**M3.1 已实现的领取约定**　原 POST 路径不变。零长度正文或 `{}` 沿用 logs.tail。新版单源读取器发送 `{"type":"logs.tail","source":"edge"}`，source 是本机配置的来源标识，仅用于缩小范围。省略 type 时默认为 logs.tail。其他类型只能提交 type。未知字段、非法类型、显式 null 或非法来源返回 422。身份校验和队列自身的资源授权独立生效。合法但未启用的 containers.list、processes.list、services.status 或来源不匹配返回 204，不分配租约。分配器输出无效返回 503 并回滚。新增类型的建单、存储和结果接口尚未实现。旧服务端忽略领取正文，禁止先启用非日志读取器。
+
 M1.3 未注册以下路由。后端按授权用户、绑定、资源、规范参数和诊断步骤去重。创建 `POST /hosts/{host_id}/read-requests` 返回 202、read_id 与截止时间。状态由后端持有，发起者以 `GET /read-requests/{id}` 查阅，以 `POST /read-requests/{id}/cancel` 请求终止该读取。此处为后台取证协议，AI-0 不提供会话取消。模型只能提议业务工具，不能轮询。参数只允许已登记 ID 和有界字段。首轮仅 logs.tail，M3 再增 processes.list、containers.list、services.status。
 
 | 环节 | 约束与终态，数值为建议待验证 |
@@ -202,3 +204,27 @@ quality 保存缺失字段的原因映射，不能覆盖数值列。kind 限定 
 上文只读取证路由已实现。来源由本地配置指定，申请体仅 source 与 check_id，身份取当前用户和会话，检查必须有最终标识。按会话、来源绑定、检查去重未完成请求。单会话最多 4 个有效请求。领取仅 logs.tail，空队列 204，任务截止 40 秒、租约 15 秒、最多两次。时窗为时隙开始前 5 秒至截止后 5 秒，右端不含。读取超时与租约超时分别记录。过期在下一次领取、查询或交付时判定。
 
 返回体仅 lease_id、observed_at、status、entries，截断以 status=truncated 表示。单次 64 KiB 上限、最多 64 行。每行只接收 at、source、request_id、status、upstream。原始行不落库。相同租约与摘要成功重放返回 204，冲突、旧租约或过期返回 409，无权不交付。只保留判定、摘要与已核对的时间和上游状态等证据元数据。checks 增加 incident_id、phase、source 与 log_ref，未授权时来源、引用及上游为空。Agent 回传不接收由客户端声明的事件归属。
+
+## 0007_containers · M3.2
+
+已启用 containers.list。用户 POST `/hosts/{host_id}/containers` 正文仅 `{}`，返回 202 和 read_id、expires_at。同一会话同配置未完成任务复用。未配置或权限不足 403。Agent POST 原领取入口，正文 `{"type":"containers.list"}`，params 仅含登记 ids，空领 204。40 秒截止、租约最长 15 秒、最多两次。POST `/agent/read-requests/{rid}/container-result` 含 lease_id、observed_at、status、sampled_at 和 items，限制 64 KiB。校验 [Result 和 Item](../backend/app/containers.py)，拒绝额外字段。重放同摘要返回 204，冲突 409，未知绑定 404。
+
+原会话 GET `/hosts/{host_id}/containers/{rid}` 复核当前权限。state 为 queued、running、succeeded、expired、failed 或 cancelled。succeeded 表示回传已接收，只有 status=ok 才能统计清单。restricted、unavailable、stale 不得算作空。缓存 295 秒，每 2 秒清扫，容量 128，过期、重启或淘汰需重查。历史仅保留任务元数据与摘要。
+
+## 0008_runtime · M3.3
+
+共用表 runtime_reads，kind 由路由和服务端登记表决定。保留所有容器路由、配置与结果结构。站点日志仍使用独立 log_reads。POST `/hosts/{host_id}/processes` 或 `/hosts/{host_id}/services` 只允许空对象，非空对象和查询参数均拒绝并记录 read_only_scope。返回 202、read_id、expires_at。GET 对应路径追加 `/{read_id}`，仅原会话复核当前权限后可读。
+
+Agent 沿用 `/agent/read-requests/claim`，分别以 processes.list、services.status 领取，params 只含 ids。向 `/agent/read-requests/{rid}/process-result` 或 `/agent/read-requests/{rid}/service-result` 回传 [结构化字段](../backend/app/runtime_contracts.py)。未知类型、额外字段、非法身份或实例、未来时间、来源变化、跨类型和过期租约均拒绝。40 秒截止、15 秒租约、最多领取两次、每次最多 64 KiB。容器、进程与服务合计每会话最多 4 个进行中的任务。成功回传的 status 另分 ok、restricted、unavailable、进程 limit 和服务 unsupported。成功服务结果必须覆盖登记单元，每个单元独立报告可用性。
+
+## 0009_log_search · M3.4
+
+在 /api/v1 下，GET `/hosts/{host_id}/logs` 只列获准 source、kind、target。POST 同路径提交 source、带时区的 start 和 stop（左闭右开，最多 600 秒），可选 level、字面 keyword（最多 64 字符，拒绝控制符及正则操作符）、order（asc 或默认 desc）、limit（1～50，默认 20）。续页只传 after，值为同会话上一页 read_id。返回 202、read_id 与 expires_at。GET 同路径追加 /{read_id} 取结果，成功时返回 status、observed_at、partial、items、has_more，不交付内部游标。无权限 403，其他会话或主机 404，续页无效 409，超出共用四个并发名额 429。
+
+领取 type=logs.search。回传 POST `/agent/read-requests/{rid}/log-page`，按 [Result](../backend/app/log_search.py) 验证租约、时间、页内唯一位置、查询范围、跨页顺序及游标。每项仅 at、level、message、position。沿用 40 秒截止、15 秒租约、最多两次、64 KiB 限制。status 分 ok、rotated、truncated、restricted、timeout、unavailable、invalid。只有 ok 的空列表表示窗口内未命中，partial 表示可能漏掉早期数据。
+
+## 0010_container_exits · M3.5
+
+POST `/api/v1/agent/container-exits` 使用当前 Agent 身份。正文为 ids、sampled_ns、status、events。最多 8 个完整 ID、128 条退出、64 KiB。各事件只含 id、died_ns、exit_code、operation、operation_ns。历史窗口 300 秒，样本最多陈旧 75 秒，未来容差 5 秒。平台按已登记起点过滤。返回 inserted，重放为 0，同一事实的退出码冲突返回 409。身份失效 401、越权 403、超限 413、格式或时间异常 422。只允许上报事实，不能传入计划、严重性和任意命令。
+
+GET `/api/v1/hosts/{host_id}/container-exits` 以有效用户会话及当前主机与容器读权查询。按纳秒倒序最多 50 条，more 表示仍有更早记录。ns 以字符串保留精度，at 为 UTC。verdict 取 unexpected、planned、unknown，分别表示警告、计划内和意图未知。采集健康度 status 独立为 ok、partial、restricted、unavailable、stale 或 unknown。日志跳转仍调用独立授权的 logs.search。

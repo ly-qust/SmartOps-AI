@@ -485,3 +485,51 @@ Set-Location ..
 ## M2 收尾
 
 [最小日志个人验收](labs/M2-log-acceptance.md) · [实测与问题](reviews/M2-logs.md)。
+
+<a id="m3-claim"></a>
+
+## M3.1 · 旧读取器能否处理容器任务
+
+作者选择后补。实验保留旧版错误响应场景，新版也应拒绝不匹配的类型。新版请求会额外携带本地类型和来源，Mock 故意忽略它们。正常情况下新版服务端会在分配前筛选。
+
+Windows PowerShell，在项目根目录运行。Mock 代替 HTTP 客户端，故意返回旧版不支持的类型。空身份仅在内存中使用，无网络、数据库、凭证或真实日志访问。Python 的 -B 禁写字节码，末尾 - 从管道读脚本。
+
+```powershell
+Set-Location D:\project\SmartOps-AI\agent
+@'
+from unittest.mock import Mock
+from smartops_agent.log_reader import poll
+
+http = Mock()
+reply = http.post.return_value
+reply.status_code = 200
+reply.raise_for_status.return_value.json.return_value = {"type": "containers.list"}
+try:
+    poll(http, {"token": ""}, "example", None)
+except ValueError as exc:
+    print("Agent:", exc)
+print("requests:", [call.args[0] for call in http.post.call_args_list])
+'@ | .\.venv\Scripts\python.exe -B -
+```
+
+预期出现 unexpected task，请求列表仅有 claim。若导入失败，检查当前目录和项目虚拟环境。若输出变化，核对 [poll](../agent/smartops_agent/log_reader.py) 类型分支。此实验只验证客户端。结合 [claim](../backend/app/log_reads.py) 中 commit 的位置，解释为什么旧客户端拒绝任务后，另一读取器不能立即接手。
+
+## M3.2 · 后补复验
+
+[隔离复验命令](reviews/M3.2.md)包含前置条件和影响。一次只核对一个对象。比较同一完整 ID 的镜像、端口和内存限制，再说明为何资源采样时刻与快照生成时间可以不同。未获单独授权时不在真实主机部署。
+
+## M3.3 · 个人后补
+
+[独立组件复验](reviews/M3.3.md)只读 WSL2 测试进程和固定单元。实验重点为说明首次采样、计数归零与进程退出的区别。工程代跑不记入个人验收。
+
+## M3.3 正式链路 · 后补
+
+[完整复验命令](reviews/M3.3.md#integration)与独立组件验证分开。留意浏览器请求、领取类型、实际 Linux PID 和数据库 claims 的对应关系。测试使用临时库，不更新原库。
+
+## M3.4 · 可选后补实验
+
+仅在个人学习恢复后进行。Linux Bash 在 agent 目录用项目虚拟环境执行 `.venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_log_search.py -k frozen_rows`。只创建隔离临时文件。先预测追加后正逆两种方向的行号，再核对用例均通过。若重复就查 index 与排序键，若轮转未报错就查文件身份和摘要。没有该环境时先核实项目解释器，勿对真实日志实验。
+
+## M3.5 · 可选后补实验
+
+Linux Bash、agent 目录。用项目虚拟环境运行 `.venv/bin/python -B -m pytest -p no:cacheprovider -q tests/test_exits.py`。只用本地样本与临时文件，不访问真实引擎。预测相同 ID 两次退出时哪些操作会继承，检查 project 是否在 die 后清除前次操作。失败先核对纳秒时窗和输入白名单。实机测试另行安排。

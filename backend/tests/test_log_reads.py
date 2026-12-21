@@ -1,6 +1,7 @@
 """只读协议的授权、竞争、时限与证据边界。合成输入只进入一次性库。"""
 import asyncio
-from datetime import timedelta
+from datetime import timedelta, timezone
+from pathlib import Path
 import json
 from types import SimpleNamespace
 
@@ -78,22 +79,72 @@ async def scenario(engine,admin,patch):
         assert first==dup
         assert (await api.get('read-requests/'+first)).status_code==404
         assert (await reader.post(claim,json={},headers=other)).status_code==204
-        replies=await asyncio.gather(reader.post(claim,json={}),reader.post(claim,json={}))
+        for invalid in ({"type":"shell"}, {"type":"logs.tail","path":"x"},
+                        {"type":"services.status","source":"edge"}, {"source":None},
+                        {"source":"x"*33}, {"type":["logs.tail"]}):
+            assert (await reader.post(claim,json=invalid)).status_code==422
+        assert (await reader.post(claim,content=b'null',headers={'Content-Type':'application/json'})).status_code==422
+        for kind in ("containers.list","services.status","processes.list"):
+            assert (await reader.post(claim,json={"type":kind})).status_code==204
+        assert (await reader.post(claim,json={"type":"logs.tail","source":"wrong"})).status_code==204
+        with engine.connect() as db:
+            assert db.execute(text("SELECT state,claims,lease FROM log_reads WHERE id=:id"),
+                              {"id":first}).one()==("queued",0,None)
+        # 隔离夹具只模拟另一种取件入口，不创建虚假网站检查或接触 Docker。
+        pending = [dict(type="containers.list", read_id=new_id(), lease_id=new_id(),
+                        expires_at=stamp(now+timedelta(seconds=15)), max_bytes=65536, params={})]
+        def container_fixture(db, identity, selection):
+            if identity.id == aid and pending:
+                return pending.pop()
+        with patch.context() as local:
+            container = {"type":"containers.list"}
+            # 模拟接错队列的适配器。真实 UPDATE 必须回滚，后续竞争仍能领取。
+            local.setitem(logs.CLAIMERS, "containers.list", logs.claim_log)
+            assert (await reader.post(claim,json=container)).status_code==503
+            with engine.connect() as db:
+                assert db.execute(text("SELECT state,claims,lease FROM log_reads WHERE id=:id"),
+                                  {"id":first}).one()==("queued",0,None)
+            local.setitem(logs.CLAIMERS, "containers.list", container_fixture)
+            assert (await reader.post(claim,json=container,headers=other)).status_code==204
+            selected = {"type":"logs.tail","source":"edge"}
+            replies=await asyncio.gather(reader.post(claim,json={}),reader.post(claim,json=selected))
+            assert len(pending)==1
+            expected = pending[0]
+            actual = (await reader.post(claim,json=container)).json()
+            assert logs.Lease(**actual) == logs.Lease(**expected)
+            assert (await reader.post(claim,json=container)).status_code==204
         assert sorted(r.status_code for r in replies)==[200,204]
         job=next(r.json() for r in replies if r.status_code==200)
+        assert job["type"]=="logs.tail" and job["read_id"]==first
         async def send(job,**change):
             payload=dict(lease_id=job['lease_id'],status='ok',entries=[],observed_at=stamp(now))
             return (await reader.post('agent/read-requests/'+job['read_id']+'/result',json=dict(payload,**change))).status_code
         now+=timedelta(seconds=16)
-        again=(await reader.post(claim,json={})).json()
+        assert (await reader.post(claim,json={"type":"processes.list"})).status_code==204
+        again=(await reader.post(claim,json=selected)).json()
         assert again['read_id']==first and again['lease_id']!=job['lease_id']
         assert await send(job)==409
         assert await send(again)==await send(again)==204
         assert await send(again,status='timeout')==409
         assert (await web.get('read-requests/'+first)).json()['outcome']=='empty'
+        # 真实 poll → ASGI → 一次性 MySQL。只读临时合成行，不需要远程主机。
+        patch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
+        from agent.smartops_agent.log_reader import poll
+        path_log = logs.CONFIG.parent / "access.log"
+        ts = (now - timedelta(seconds=15)).replace(tzinfo=timezone.utc).timestamp()
+        path_log.write_text(f"{ts:.3f} edge {rid} 503 502\n", encoding="ascii")
+        key = await create()
+        identity = {"token": credentials["Authorization"].removeprefix("Bearer ")}
+        loop = asyncio.get_running_loop()
+        def forward(request):
+            response = asyncio.run_coroutine_threadsafe(reader.send(request), loop).result(timeout=8)
+            return httpx.Response(response.status_code, content=response.content)
+        with httpx.Client(transport=httpx.MockTransport(forward), base_url=reader.base_url) as client:
+            assert await asyncio.to_thread(poll, client, identity, "edge", path_log)
+        assert (await web.get("read-requests/"+key)).json()["outcome"] == "unique"
         async def take():
             key=await create()
-            task=(await reader.post(claim,json={})).json()
+            task=(await reader.post(claim)).json()
             assert task['read_id']==key
             return task,'read-requests/'+key
         job,get=await take()

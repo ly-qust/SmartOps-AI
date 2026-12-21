@@ -1,5 +1,9 @@
 # 测试方案与实际记录
 
+## M3.2 · 2026-12-20
+
+[真实容器与浏览器验证、命令及独立审查](reviews/M3.2.md)。后端 71 通过 7 跳过、迁移和容器联调各 1 通过，Windows Agent 54 通过 6 跳过、WSL2 60 通过，前端 5 通过且构建成功。实机文件权限部署未测。
+
 <a id="linux-l1"></a>
 
 ## M1.1 · 2026-12-16 · Linux 独立采样
@@ -379,3 +383,27 @@ test_sites.py 另用受控时间覆盖并发领取、截止点、迟到与超窗
 ## 最小日志 · 2026-12-20
 
 [专项报告、实际命令与截图](reviews/M2-logs.md)。后端 70 通过 7 跳过、迁移 1 通过、Agent 34 通过 6 跳过、前端 5 通过及构建成功。独立入口 HTTPS 浏览器验收 1 通过。人工留窗流程未代替作者执行。
+
+## M3 启动基线 · 2026-12-20
+
+后续 [M3.1 工程回归与独立审查](reviews/M3.1.md) 记录相对下列基线的变更。后端隔离库 70 通过、7 跳过，Agent Windows 47 通过、6 跳过，WSL2 53 通过，前端 5 通过且构建成功。个人实验后补。
+
+Windows PowerShell，main 7a7ad46，项目两套 Python 3.12.13，终端默认 Python 3.8.10、Node v25.0.0。开发 MySQL 8.4 容器健康。backend 用项目解释器调用 app_engine 和 verify_instance 后只读 SELECT version_num FROM alembic_version，实测 0005_sites，源码 SCHEMA_HEAD 为 0006_log_reads。保持现有服务，不直接重启新版。
+
+agent 目录执行 `.\.venv\Scripts\python.exe -B -m pytest -q -rs -p no:cacheprovider`，34 通过，6 项 Linux 专用跳过。[兼容性实验](LABS.md#m3-claim) 实测 unexpected task，仅调用 claim。模拟响应只验证旧客户端行为。未做 M3 服务端分配、迁移、前端构建或实机联调。
+
+## M3.3 分项验证 · 2026-12-20
+
+[采集、字段校验与独立组件实测](reviews/M3.3.md)。Windows Agent 70 通过 8 跳过、WSL2 78 通过，后端 73 通过 7 跳过，前端 8 通过及构建成功，独立 Edge 1 通过。未验证正式 API 链路。
+
+## M3.3 方案 A · 最终隔离回归
+
+[完整报告、命令、并发问题复现和真实截图](reviews/M3.3.md#integration)。后端 75 通过、7 跳过，WSL2 78 通过，Windows Agent 70 通过、8 跳过，前端 8 通过与构建成功。进程与服务真实浏览器链路、原容器浏览器回归、0008 带数据回退和历史迁移保护分别通过。原库未操作。
+
+## M3.4 · 2026-12-20
+
+[专项证据、命令、独立审查与截图](reviews/M3.4.md)。后端 76 通过、7 跳过，WSL2 Agent 85 通过，Windows Agent 75 通过、10 跳过。前端 8 通过与构建成功。日志中心、容器、进程与服务三套 HTTPS 浏览器测试分别通过，三套迁移保护分别通过。原开发库未连接。
+
+## M3.5 与 M3 全阶段审核 · 2026-12-20
+
+[专项联调及截图](reviews/M3.5.md) · [全阶段矩阵、命令与限制](reviews/M3.md)。后端 77 通过、7 跳过，WSL2 Agent 90 通过，Windows Agent 79 通过、11 跳过，前端 9 通过并构建成功。四套迁移保护、四套回环 HTTPS 浏览器联调独立通过。一次性容器真实退出，打开浏览器前首次写入一条，重放新增零条。原库未连接。

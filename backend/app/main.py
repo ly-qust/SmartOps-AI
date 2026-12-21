@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from typing import Literal
@@ -8,14 +9,24 @@ from pydantic import BaseModel
 from sqlalchemy.exc import SQLAlchemyError
 
 from .database import WrongInstance, app_engine, check_ready
-from . import http, identity, ingest, queries, management, sites, log_reads
+from . import exits, http, identity, ingest, queries, management, sites, log_reads, runtime_reads
 
 logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    yield
+    async def expire_results():
+        while True:
+            await asyncio.sleep(2)
+            await asyncio.to_thread(runtime_reads.purge)
+
+    async with asyncio.TaskGroup() as group:
+        cleanup = group.create_task(expire_results())
+        try:
+            yield
+        finally:
+            cleanup.cancel()
     if app_engine.cache_info().currsize:
         app_engine().dispose()
         app_engine.cache_clear()
@@ -25,7 +36,9 @@ app = FastAPI(title="SmartOps AI", lifespan=lifespan, docs_url=None, redoc_url=N
               openapi_url=None)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 http.install(app)
-for router in (identity.router, ingest.router, queries.router, management.router, sites.router, log_reads.router):
+for kind in runtime_reads.TOPICS:
+    log_reads.CLAIMERS[kind] = runtime_reads.claim
+for router in (identity.router, ingest.router, queries.router, exits.router, management.router, sites.router, log_reads.router, runtime_reads.router):
     app.include_router(router)
 
 

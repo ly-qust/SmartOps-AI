@@ -122,3 +122,29 @@ M1.1 已完成 L1 独立实验。此处保留基础复习路径。用 [Linux pro
 ## 同一次请求如何证明
 
 先从[个人实验](labs/M2-log-acceptance.md)区分入口 499、探测超时与最终 503，再读 log_reader.read → log_reads.correlate → sites.checks → LogEvidence.vue。必须掌握标识、时隙、身份和证据的区别。会操作限量查询、核对授权与超时。暂只需了解 Nginx 变量和 SQL 优化细节。
+
+## M3.1 · 领取资格与租约
+
+工程已推进，个人实验留待后补。当前调用链为后端 claim → claim_log → Lease 校验 → commit，Agent 侧为 poll → poll_once → 本地 read_log → read → 回传。可对照[工程测试](reviews/M3.1.md)中错误分配回滚与 409 的区别。
+
+前置知识是 HTTP 请求和数据库事务。租约是一次有截止时间的处理资格。后端提交事务后，客户端抛异常不能撤销这次分配。沿 [claim](../backend/app/log_reads.py) 的更新与提交，再看 [poll](../agent/smartops_agent/log_reader.py) 的类型判断和回传。重点掌握为何先匹配再领取，能解释无任务和读取失败的区别。锁实现留到并发复测。先做[离线实验](LABS.md#m3-claim)。
+
+## M3.2 · 容器身份与采样边界
+
+同名容器替换后完整 ID 改变。理解导出器如何限制读取对象、Agent 为什么只读预过滤文件，以及缺少权限和有效空清单的区别。个人实操后补，见[复盘](reviews/M3.2.md)。
+
+## M3.3 · 进程实例与系统服务
+
+个人学习后补。结合 [采样实现](../agent/smartops_agent/processes.py) 理解为什么 PID 仍相同却不能继续做 CPU 差分。服务按 LoadState、ActiveState、SubState、Result 和退出状态区分，结合[真实与合成证据](reviews/M3.3.md)复盘。
+
+## M3.3 · 同会话跨主机并发
+
+[并发用例](../backend/tests/test_runtime_reads.py) 中的 test_session_limit_across_hosts 用两个独立连接验证最后一个名额。学习时分别定位会话锁和普通计数语句，解释为什么隔离级别影响第二个请求所见的数据。本人后补。
+
+## M3.4 · 后补
+
+从[日志中心复盘](reviews/M3.4.md)的 page 读起。重点理解时间相等时需要第二排序键、文件追加与轮转的差异，以及为何读取、回传、交付都要验权。掌握故障分流与筛选边界后再看 Vue 轮询。
+
+## M3.5 · 后补
+
+从[退出告警复盘](reviews/M3.5.md)理解事件与快照、幂等与并发、采集健康与业务状态。重点解释为何同一容器多次退出要分开、相同退出重复传输要合并，以及为何不能凭退出码推断人为操作。

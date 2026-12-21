@@ -160,3 +160,99 @@ curl --noproxy '*' --cacert .local/tls/ca.pem --resolve wrong.invalid:18443:127.
 ```
 3. Linux 目标机普通用户在 agent 目录使用项目解释器，命令模板为 `.venv/bin/python -B -m smartops_agent.log_reader --state-dir <已注册身份目录> --ca <CA文件> --source entry --directory <日志目录>`。本机从 identity.json 读取已绑定的 HTTPS 地址与令牌，独立进程每 5 秒加抖动领取一次。只读指定目录下的 access.log，Ctrl+C 停止本进程，不影响采样。无权时先核对 ACL、活动身份和配置，不提权。路径和参数占位替换后才可执行。
 4. 文件从尾部最多读取 1 MiB、4096 行、2 秒，最多回传 64 个匹配条目。覆盖不足、读中轮转、超时、无权限与零命中分开提示。以上步骤本轮未对真实 Ubuntu 或原库执行。
+
+<a id="m32"></a>
+
+## M3.2 容器快照接入与回退
+
+以下数据库步骤仅适用于 M3.2 配套代码。M3.3 沿用本节的导出器、来源及读取器配置，数据库和授权改按 [0008_runtime](#m33) 处理。
+
+以下是管理员在获批维护窗口使用的模板。本轮仅跑[隔离验证](reviews/M3.2.md)。开发原库 0005_sites，不要直接重启新版。先按前文备份并验证副本恢复，确认实例及当前版本、停止本项目写入。按顺序经过 0006_log_reads 再到 0007_containers。当前 grants 模块要求达到 0007，旧版说明中的 0006 仅适用于对应版本。Windows PowerShell、backend 目录使用项目解释器，依次执行 `-B -m alembic upgrade 0007_containers`、`-B -m app.grants`、`-B -m alembic current`，复核表、就绪和原有业务，最后启用读取器。Web 进程不用 Docker 权限。只运行一个 API worker。
+
+1. 平台私有 `.local/container-sources.json` 按主机登记，每台主机一条，最多 100 台，文件不超过 128 KiB。readers 为明确批准的 users.id 数字数组，示例中的 1 须替换。管理员也必须列入，普通账号另需主机读权。ids 为 1～8 个不同的完整小写容器 ID。原子替换配置，未登记默认拒绝。
+```json
+{"sources":[{"host_id":"<主机UUID>","agent_id":"<当前Agent UUID>","readers":[1],"ids":["<64位完整ID>"]}]}
+```
+2. Linux 仅由管理员部署独立导出器。程序及父目录须由 root 控制，不能从可写项目目录提权运行。专用本地目录由 root 所有，组为只读快照组，权限 2750，父路径不可由读取者修改。导出器在独立受控环境中用 root 和可信 Python 3.12 运行，唯一允许访问本机 Docker Socket 的组件，不接收网络输入。每 15～30 秒由管理员定时调用，设置总超时和禁止并发。示例中用实际绝对路径与批准 ID 替换占位符。单次只执行两种固定 GET，生成 0640 的 containers.json 并原子替换。确认文件继承目录组。导出器本身持有高权限，隔离无法保证时不要启用。
+```bash
+python3 -I -B /opt/smartops/container_export.py /run/smartops-containers '<完整容器ID>'
+```
+3. Linux 在 agent 目录用已注册的非特权账号独立运行读取器，仅授予快照组读取权及使用本机 Agent 身份的权限。不得加入 docker 组、挂载 Socket 或暴露 Docker TCP。每 5 秒通过已有出站 HTTPS 领取一次，Ctrl+C 只停止读取进程。没有任何入站监听。
+```bash
+.venv/bin/python -B -m smartops_agent.container_reader --directory /run/smartops-containers --state-dir '<已注册身份目录>' --ca '<可信CA文件>'
+```
+4. 主机详情 → Docker 容器 → 查询容器。核对镜像、完整 ID、端口、限制及采样时间。受限时检查账号、来源、完整 ID、属主和文件模式。陈旧时核对导出器、对时与耗时。无读数时核对容器状态、统计接口和采样预热。容器替换必须重新登记，禁止按同名自动继承。
+5. 回退先禁用该来源并停用专用读取器和导出计划，按维护窗口操作。0007 空表才允许降回 0006 并回退配套代码。非空保留现库，通过已验证备份另建副本恢复。不要自动删除记录或覆盖现库。
+
+<a id="m33"></a>
+
+## M3.3 进程与服务接入 · 0008_runtime
+
+本轮只授权临时库，开发原库保持不动。下面是以后获批维护窗口的操作说明。先核实版本、备份和副本还原，再停本项目写入。当前版本由 0007 升到 0008，保留容器数据。早期版本必须逐级评审，禁止直接替换正在运行的 API。
+
+1. 先在独立副本验证。Windows PowerShell、backend 目录、项目解释器依次使用 `-B -m alembic upgrade 0008_runtime`、`-B -m app.grants`、`-B -m alembic current`。检查版本、runtime_reads 的字段及原容器记录、就绪与应用读写权限。改名后对新表重新授予应用 INSERT、UPDATE。只启动一个 API worker，升级后端后再启用新读取器。
+2. 平台私有 `.local/runtime-sources.json` 以受限权限原子发布。两个来源独立登记，按类型每主机仅一条，每类最多 100 台，总计不超过 128 KiB。readers 为 users.id 数字数组，须把示例 1 换成获准的账号 ID。管理员同样需要登记。示例中的短名与服务名必须按授权替换。删除对应条目可禁用来源。
+```json
+{
+  "processes":[{"host_id":"<主机UUID>","agent_id":"<当前Agent UUID>","readers":[1],"ids":["worker"]}],
+  "services":[{"host_id":"<主机UUID>","agent_id":"<当前Agent UUID>","readers":[1],"ids":["example.service"]}]
+}
+```
+3. Linux、Bash、agent 目录。非 root 专用账号使用已注册的受限状态目录、已验证的 CA 和项目 Python。无需 sudo、日志组或 Docker 权限。仅运行获准类型，在不同终端分别启动。每个 --allow 增加一个精确名称，必须覆盖对应主机该类任务的登记清单。Ctrl+C 只停止当前读取器。每 5 秒通过 HTTPS 主动领取，无入站端口。
+```bash
+.venv/bin/python -B -m smartops_agent.runtime_reader --type processes.list --allow worker --state-dir '<身份目录>' --ca '<CA文件>'
+.venv/bin/python -B -m smartops_agent.runtime_reader --type services.status --allow example.service --state-dir '<身份目录>' --ca '<CA文件>'
+```
+4. 主机详情选择查询进程或查询服务。403 先核对会话、主机读权、来源和当前绑定。受限时核对两端白名单与账号权限。无 systemd 时仅服务查询显示不支持，systemctl 需要支持 --timestamp=unix。超时检查轮询、时钟和 HTTPS。进程名只匹配内核短名，不适用于区分同名租户。只读当前快照，不能代替故障历史。
+5. 回退前停本版本写入，确认只有容器记录才可降回 0007，使用对应版本的 grants 和应用，逐项核对 DML 与容器数据。出现进程或服务任务后保护性拒绝回退；需要保留当前库，另走备份副本恢复。不要清表、删除历史或强行改版本。
+
+<a id="m34"></a>
+
+## M3.4 多来源日志中心
+
+本轮只测一次性库。下面供以后获批的隔离部署使用。不要直接将新版连到旧开发库。
+
+1. 维护前核对备份可恢复，停止本项目写入。Windows PowerShell 在 backend 目录使用项目解释器执行 `.venv\Scripts\python.exe -B -m alembic upgrade 0009_log_search`，再用同一解释器运行 `-B -m alembic current`，确认枚举末尾增加 logs.search、既有三种任务和权限保留、就绪通过。跨越 0008 要先处理上节改名和授权。只运行一个 API worker。降级前检查有无 logs.search 记录，有则禁止有损回退，保留现场另用备份副本恢复。无新任务时可在副本使用 `-B -m alembic downgrade 0008_runtime`，核对旧任务与旧版应用。
+2. 以受限权限原子发布平台 `.local/log-sources.json`。不要覆盖网站的单数文件 log-source.json。示例中用户数字、两个 UUID 及目标须换成实际授权值。每主机来源名唯一，最多 32 条，总计 128 条、128 KiB。管理员也要单独登记。未登记、配置无效或绑定变化拒绝访问。
+```json
+{"sources":[{"host_id":"<主机UUID>","agent_id":"<当前Agent UUID>","readers":[1],"source":"app","kind":"linux","target":"api"}]}
+```
+3. 由管理员在可信本地目录发布已过滤 UTF-8 副本，专用低权账号只读。建议目录 0750、文件 0640、可信属主、专用组。父目录链不可由无关用户替换，不使用链接、网络盘或设备。文件名固定为来源名加 .jsonl，例如 app.jsonl。每行一个完整对象并以换行结束。时间含时区，级别取 debug、info、warning、error、critical，消息只保留审核过的业务摘要。示例仅说明格式。
+```json
+{"at":"2026-12-20T12:00:00Z","level":"info","message":"请求处理完成"}
+```
+4. Linux Bash 在 agent 目录，以专用非 root 身份使用项目虚拟环境、已登记的身份目录与 CA。一个进程覆盖本机所有已批准来源，重复传入 --source。service 的目标必须为完整单元名，container 必须为 64 位小写完整 ID。每个副本只允许一个目标，管理员须在上游验证归属。禁止把原始 journal、Docker 日志或 Socket 交给读取器。
+```bash
+.venv/bin/python -B -m smartops_agent.log_search --state-dir '<身份目录>' --ca '<CA文件>' --directory '<可信绝对目录>' --source app:linux:api
+```
+5. 每 5 秒出站领取。主机详情选择来源，按浏览器本地时间查询。容器和服务详情仅在同目标可读时出现入口。空结果先对照时区、文件尾部和筛选条件，轮转后重查，受限时核对双端配置与目录权限，超时检查 HTTPS、磁盘及读取器。撤销来源先移除平台登记，再用 Ctrl+C 停止本进程并调整本地清单。已展示的文字无法远程收回。
+
+<a id="m35"></a>
+
+## M3.5 容器退出监测与告警
+
+本轮未改原环境。以下仅用于未来获批的隔离部署。先确认目标实例、可恢复备份与维护窗口，停本项目写入。在已验证 0009 的副本上，Windows PowerShell、backend 目录，用项目解释器执行 `.venv\Scripts\python.exe -B -m alembic upgrade 0010_container_exits`，再用同一解释器运行 `-B -m alembic current`。确认新增表、旧任务与就绪。应用需要 SELECT 及该表 INSERT，不授予 UPDATE 或 DELETE。项目原开发环境的 app.grants 指向固定容器，禁止用它给副本授权。更早版本先逐级检查授权和迁移。
+
+### 登记
+
+沿用 [容器登记](#m32) 的主机、Agent、读者与完整 ID。另以受限权限原子发布平台 `.local/container-exits.json`，规则只可覆盖已登记 ID 的子集，容器更换后重新登记。以下均为示例。since 是允许接收和展示的最早事件时间，设置为实际监控启用时刻。expected=true 表示预期持续运行，false 表示缺少持续运行要求，不能代替计划停止。计划窗口由管理员按已批准的停机安排预先登记，左闭右开，含时区，单段最多 24 小时，最多 16 段且不重叠。没有计划用空数组。窗口覆盖期间其他故障也可能被归入计划内，应缩短范围并复核。已入库的判定不会因后续修改而重写。
+
+```json
+{"rules":[{"host_id":"<主机UUID>","agent_id":"<当前Agent UUID>","id":"<64位小写容器ID>","since":"2026-12-20T01:00:00Z","expected":true,"plans":[{"start":"2026-12-20T02:00:00Z","stop":"2026-12-20T02:05:00Z"}]}]}
+```
+
+### 两个隔离进程
+
+Linux Bash。授权管理员将审核过的 deploy/exit_export.py 和 deploy/container_export.py 放在仅 root 可写的独立项目目录，父目录同样受控。确保 Python 从受信目录加载该 deploy 包。预建独立本地输出目录，root 所有、专用读取组、0750，不可用链接。只授权导出器接触引擎，不能给它平台凭证。第一条在该受信项目根目录由获准管理员运行，-E 和 -s 排除环境与用户包干扰，--watch 每轮间隔 10 秒，省略则仅执行一次。一次最多 8 个全 ID。
+
+```bash
+python3 -E -s -B -m deploy.exit_export --watch /run/smartops-exits '<完整容器ID>'
+```
+
+第二条在 agent 目录由低权专用账号运行。不得以 root、docker 组或有 Socket 权限的身份运行。--allow 可重复，清单要与本机导出和平台规则一致。只读 0640 的 exits.json，每 10 秒经验证 CA 的出站 HTTPS 传一次。进程彼此独立，无入站监听。使用 Ctrl+C 只结束对应前台进程，容器不会因此停止。
+
+```bash
+.venv/bin/python -B -m smartops_agent.exit_reader --directory /run/smartops-exits --allow '<完整容器ID>' --state-dir '<已注册身份目录>' --ca '<可信CA文件>'
+```
+
+打开主机详情检查最近采集时间、警告数量和退出证据。日志需[另行登记](#m34)。403 检查读者、主机、绑定、完整 ID 和授权交集，受限检查导出器与目录组，过期检查进程、证书和时钟。没有快照或数据不新鲜不能断言没有退出。重叠回看五分钟可补短时中断，无法保证引擎历史被挤出后仍能补齐。停用先撤登记再停止对应进程。回退时先停本项目写入，空表可在副本以同一解释器 `-B -m alembic downgrade 0009_log_search`，再核对旧任务和版本。存在任何退出记录则拒绝降级，保留当前库走经授权的备份恢复，不清表。

@@ -12,6 +12,8 @@ from uuid import UUID
 
 import httpx
 
+from .read_requests import poll_once
+
 LINE = re.compile(rb'(\d{10}\.\d{3}) ([a-z][a-z0-9_-]{0,31}) ([a-f0-9-]{36}|-) ([1-5]\d\d) ([1-5]\d\d|-)')
 MAX_BYTES = 1024 * 1024
 
@@ -77,28 +79,24 @@ def read(path, source, params):
     return "ok",selected
 
 
-def poll(http,identity,source,path):
-    headers={"Authorization":"Bearer "+identity["token"]}
-    reply=http.post("agent/read-requests/claim",headers=headers,json={})
-    if reply.status_code==204:
-        return False
-    job=reply.raise_for_status().json()
-    if job["type"]!="logs.tail":
-        raise ValueError("unexpected task")
-    rid=str(UUID(job["read_id"]))
-    status,entries=read(path,source,job["params"])
-    payload=dict(lease_id=job["lease_id"],status=status,entries=entries,
-                 observed_at=datetime.now(timezone.utc).isoformat())
-    for attempt in range(2):
-        try:
-            response=http.post(f"agent/read-requests/{rid}/result",headers=headers,json=payload)
-            if response.status_code!=409:
-                response.raise_for_status()
-            break
-        except httpx.TransportError:
-            if attempt:
-                raise
-    return True
+def poll(http, identity, source, path):
+    """路径只来自本机配置。先校验固定参数，再调用单源读取器。"""
+    def read_log(params):
+        if set(params) != {"source", "start", "end", "ids", "code"}:
+            raise ValueError("invalid log parameters")
+        ids, code = params["ids"], params["code"]
+        if (not isinstance(ids, list) or not 1 <= len(ids) <= 3
+                or not all(isinstance(rid, str) and len(rid) == 36 for rid in ids)
+                or (code is not None and (type(code) is not int or not 100 <= code <= 599))):
+            raise ValueError("invalid log parameters")
+        for key in ("start", "end"):
+            value = params[key]
+            if not isinstance(value, str) or datetime.fromisoformat(value).tzinfo is None:
+                raise ValueError("invalid log time")
+        status, entries = read(path, source, params)
+        return {"status": status, "entries": entries}
+
+    return poll_once(http, identity, "logs.tail", read_log, source=source)
 
 
 def main():
@@ -125,6 +123,8 @@ def main():
                 print("Read service unavailable",flush=True)
             except httpx.TransportError:
                 print("Read transport unavailable",flush=True)
+            except (ValueError, OverflowError):
+                print("Invalid read protocol data", flush=True)
             time.sleep(5+secrets.randbelow(1000)/1000)
 
 

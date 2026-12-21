@@ -1,8 +1,10 @@
 # SmartOps AI
 
+**作者已确认 M3.1～M3.4 工程通过。[M3.5 容器退出告警](docs/reviews/M3.5.md)及 [M3 全阶段审核](docs/reviews/M3.md)已完成隔离验证，待作者验收。** 主机详情可按权限查看容器、进程、服务、多来源日志及无人值守退出事件。当前代码需要 [0010_container_exits 与独立读取器](docs/DEPLOYMENT.md#m35)，仅在一次性 MySQL 验证。原开发库历史记录为 0005_sites，本轮未连接，请勿直接重启新版。
+
 SmartOps AI 是自主研发、面向个人开发者、运维初学者和小团队的 Linux 智能运维产品，目标是支持真实部署、长期维护和开源发布。从真实监控起步，逐步把服务告警、基于证据的诊断、资源预测和审批式自动化接入同一套权限与审计体系。
 
-**M2 网站监控与告警已由作者验收。最小日志已通过隔离联调，等待[亲自复演](docs/labs/M2-log-acceptance.md)。** [测试报告](docs/reviews/M2-logs.md) · [审查和限制](docs/reviews/M2.md) · [实测记录](docs/TESTING.md#m2) · [部署与回退](docs/DEPLOYMENT.md)。[原环境切换与实测](docs/reviews/M2-live.md)。
+**M2 网站监控与告警已由作者验收。最小日志已由作者验收，进入 [M3 只读运行状态与日志](docs/PLAN.md#m3-start)。** [测试报告](docs/reviews/M2-logs.md) · [审查和限制](docs/reviews/M2.md) · [实测记录](docs/TESTING.md#m2) · [部署与回退](docs/DEPLOYMENT.md)。[原环境切换与实测](docs/reviews/M2-live.md)。
 
 **M1 已由作者确认验收。** [本轮证据](docs/TESTING.md#m1-final) 覆盖授权管理、资产归档、设备轮换、明细、概览及独立 Ubuntu 30 分钟联调。 真实 Agent 经临时 SSH 反向转发和 HTTPS 上报至 FastAPI。开发机通过 MySQL 8.4 与 Vue 监控台读取同一批数据。WSL2 与 VM 数据分开登记，未启用长期采集。
 

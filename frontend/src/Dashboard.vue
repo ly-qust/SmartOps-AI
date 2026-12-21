@@ -5,10 +5,18 @@ import { Cpu, Coin, DataLine, Refresh, Plus, Upload, Download, Monitor, Timer } 
 import { ElDialog, ElMessageBox } from 'element-plus'
 import { ApiError, useSession, statuses, capacity, percent, rate, time, type Host, type Point, type Identity } from './api'
 import Asset from './Asset.vue'
+import ContainerExits from './ContainerExits.vue'
+import Containers from './Containers.vue'
+import Runtime from './Runtime.vue'
+import LogCenter from './LogCenter.vue'
+import {loadSnapshot} from './runtime'
 import Fleet from './Fleet.vue'
 const Trend = defineAsyncComponent(() => import('./Trend.vue'))
 
 const auth = useSession(), route = useRoute(), router = useRouter()
+const logCenter=ref<InstanceType<typeof LogCenter>>()
+const canReadLog=(kind:string,target:string)=>!!logCenter.value?.canRead(kind,target)
+function openLog(kind:string,target:string,at?:string|null){logCenter.value?.open(kind,target,at)}
 const hosts = ref<Host[]>([]), host = ref<Host>(), latest = ref<Point>()
 const overview = ref({total:0,online:0,offline:0,unknown:0})
 const history = ref<{items:Point[],start:string,end:string}>()
@@ -197,6 +205,14 @@ async function revoke(){
     <button v-else class="secondary danger" @click="revoke">撤销凭证</button></template>
   </section>
   <div v-if="route.name==='detail'" class="notice">主机 UUID　{{host.id}}　 ·　最近心跳 {{time(host.last_seen_at)}}　 ·　运行 {{metric?.uptime_s==null?'—':Math.floor(metric.uptime_s/3600)+' 小时'}}</div>
+  <ContainerExits v-if="route.name==='detail' && host.agent_id && !host.archived_at && !refreshError"
+    :key="'exits-'+host.id+host.agent_id+auth.user?.csrf" :host="host.id" :can-read-log="canReadLog" @logs="openLog"/>
+  <Containers v-if="route.name==='detail' && host.agent_id && !host.archived_at && !refreshError"
+    :key="host.id+host.agent_id+auth.user?.csrf" :host="host" :can-read-log="canReadLog" @logs="openLog"/>
+  <Runtime v-if="route.name==='detail' && host.agent_id && !host.archived_at && !refreshError"
+    :key="'runtime-'+host.id+host.agent_id+auth.user?.csrf" :load="loadSnapshot.bind(null,host.id)" :can-read-log="canReadLog" @logs="openLog"/>
+  <LogCenter v-if="route.name==='detail' && host.agent_id && !host.archived_at && !refreshError"
+    :key="'logs-'+host.id+host.agent_id+auth.user?.csrf" ref="logCenter" :host="host.id"/>
   <Asset v-if="route.name==='detail'" :key="host.id+auth.user?.csrf" :host="host" :point="latest" :failed="!!refreshError" @changed="refresh()"/>
   <div v-if="!latest" class="notice">{{host.archived_at?'归档前没有历史采样':host.agent_id?'已绑定，等待首次采样':'暂无采样，请先注册并运行 Agent。'}}</div>
   <template v-else>

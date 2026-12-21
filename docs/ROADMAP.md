@@ -2,7 +2,7 @@
 
 每阶段提供一条作者可以独立复演的路径。表内均为目标，状态看 [TASKS](TASKS.md)。上一阶段基本验收和作者明确授权分别记录。失败、阻塞或仅有模拟结果不得冒充实机通过。
 
-M1.3 的 WSL2 短测与独立 Ubuntu 虚拟机 11 分钟短测分别登记。真实上报与根盘校验见 [测试记录](TESTING.md)，可靠性缺口见 [独立审查](reviews/M1.3.md)。M1.4～M1.7 已完成[工程回归和独立 Ubuntu 30 分钟联调](TESTING.md#m1-final)。作者已验收 M1，确认 B05。M2 已由作者验收。最小日志[隔离验证](reviews/M2-logs.md)后等本人复演，通过后由作者在新会话指示是否进入 M3。M2 隔离工程验收记录见 [TESTING](TESTING.md#m2)，后续授权见 [TASKS](TASKS.md)。
+M1.3 的 WSL2 短测与独立 Ubuntu 虚拟机 11 分钟短测分别登记。真实上报与根盘校验见 [测试记录](TESTING.md)，可靠性缺口见 [独立审查](reviews/M1.3.md)。M1.4～M1.7 已完成[工程回归和独立 Ubuntu 30 分钟联调](TESTING.md#m1-final)。作者已验收 M1，确认 B05。M2 已由作者验收。最小日志[隔离验证](reviews/M2-logs.md)后作者已确认验收并授权进入 M3。M2 隔离工程验收记录见 [TESTING](TESTING.md#m2)，后续授权见 [TASKS](TASKS.md)。
 
 | 阶段 | 可运行成果和演示路径 | 基本验收条件 |
 | --- | --- | --- |

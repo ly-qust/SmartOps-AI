@@ -5,8 +5,8 @@ from datetime import timedelta, timezone
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request, Response
-from pydantic import AwareDatetime, Field
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import AwareDatetime, Field, model_validator
 from sqlalchemy import text
 
 from .contracts import Contract
@@ -34,6 +34,31 @@ class Source(Contract):
 class Query(Contract):
     source: Key
     check_id: Number
+
+
+ReadType = Literal["logs.tail", "logs.search", "containers.list", "processes.list", "services.status"]
+
+
+class Claim(Contract):
+    """旧读取器发送空对象。显式声明只缩小领取范围，不能授予资源权限。"""
+    type: ReadType = "logs.tail"
+    source: Key | None = None
+
+    @model_validator(mode="after")
+    def validate_source(self):
+        if "source" in self.model_fields_set and (self.source is None or self.type != "logs.tail"):
+            raise ValueError("invalid source")
+        return self
+
+
+class Lease(Contract):
+    """提交前验证公共字段。各队列负责生成本类型的白名单参数。"""
+    type: ReadType
+    read_id: UUID
+    lease_id: UUID
+    expires_at: AwareDatetime
+    max_bytes: int = Field(strict=True, ge=1, le=65536)
+    params: dict
 
 
 class Entry(Contract):
@@ -173,8 +198,8 @@ def create(host_id:UUID,data:Query,request:Request,db:DB,user:User):
     return dict(read_id=rid,expires_at=stamp(end))
 
 
-@router.post("/agent/read-requests/claim")
-def claim(db:DB,agent:Agent):
+def claim_log(db, agent, selection):
+    """持有绑定锁后锁定本类型候选。来源不匹配时保留任务给其他读取器。"""
     now=utc()
     rows=db.execute(text("""SELECT * FROM log_reads WHERE agent_id=:aid AND
         (state='queued' OR (state='running' AND until_at<=:now))
@@ -187,15 +212,45 @@ def claim(db:DB,agent:Agent):
         if not row:
             finish(db,job,"cancelled")
             continue
+        if selection.source is not None and selection.source != scope["source"]:
+            continue
+        now = utc()
+        if job.deadline <= now:
+            finish(db, job, "expired")
+            continue
         lease=new_id()
-        until=min(job.deadline,utc()+timedelta(seconds=15))
+        until=min(job.deadline,now+timedelta(seconds=15))
         db.execute(text("""UPDATE log_reads SET lease=:lease,until_at=:until,
             claims=claims+1,state='running' WHERE id=:id"""),dict(lease=lease,until=until,id=job.id))
-        db.commit()
         return dict(read_id=job.id,lease_id=lease,expires_at=stamp(until),type="logs.tail",
                     max_bytes=65536,params=params(row,scope))
+
+
+# 仅注册实际可用的队列。适配器在同一事务内复核授权并分配租约，不能自行提交。
+CLAIMERS = {"logs.tail": claim_log}
+
+
+@router.post("/agent/read-requests/claim")
+def claim(request: Request, db: DB, agent: Agent, selection: Claim | None = None):
+    if selection is None:
+        # 兼容无正文请求，显式 JSON null 不得回退到日志队列。
+        if int(request.headers["content-length"]):
+            raise HTTPException(422, "invalid_parameters")
+        selection = Claim()
+    adapter = CLAIMERS.get(selection.type)
+    job = adapter(db, agent, selection) if adapter else None
+    if job is not None:
+        try:
+            lease = Lease.model_validate(job)
+            if lease.type != selection.type:
+                raise ValueError("type mismatch")
+            job = lease.model_dump(mode="json")
+        except ValueError:
+            # 适配器错误不能把已领取状态提交，也不回显内部参数。
+            db.rollback()
+            raise HTTPException(503, "invalid_read_adapter") from None
     db.commit()
-    return Response(status_code=204)
+    return job if job is not None else Response(status_code=204)
 
 
 def correlate(row,scope,data):

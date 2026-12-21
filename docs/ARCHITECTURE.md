@@ -169,3 +169,19 @@ sequenceDiagram
 ```
 
 [读取器](../agent/smartops_agent/log_reader.py) 使用单独进程，主采集进程无需等待文件 I/O。线上建议独立低权限用户，只读当前绑定的私有身份与预筛副本。API 在 [log_reads](../backend/app/log_reads.py) 管理租约和校验，[Sites](../frontend/src/Sites.vue) 与 [LogEvidence](../frontend/src/LogEvidence.vue) 按检查展示。原网站监控、邮件和故障状态不依赖日志。
+
+## M3.2 容器只读链路
+
+主机详情 → FastAPI 创建 container_reads → 独立读取器领取 containers.list → 读取管理员原子发布的本地快照 → 出站回传 → 复核权限交付。独立导出器只对本机 Docker Engine 执行完整 ID 的 inspect 和 stats，不读任务或凭证。查询不触发引擎命令，无原始 Socket 转交。单实例短时结果与持久任务元数据分离。见[部署边界](DEPLOYMENT.md#m32)。
+
+## M3.3 只读运行状态
+
+[主机详情](../frontend/src/Dashboard.vue) 通过 runtime.ts 申请指定类型的任务。[runtime_reads](../backend/app/runtime_reads.py) 管理容器、进程、服务三类任务，建单、领取、回传和交付均限定任务类型。Linux [runtime_reader](../agent/smartops_agent/runtime_reader.py) 按本机登记执行一次采样或固定属性查询。与常驻采集、心跳、日志读取器独立。详情不入库，复用单实例 295 秒内存缓存。
+
+## M3.4 多来源日志
+
+主机详情 [LogCenter](../frontend/src/LogCenter.vue) → 复核来源登记与用户授权 → 共用 runtime_reads 的 logs.search → 独立低权 [读取器](../agent/smartops_agent/log_search.py) → 固定文件尾窗筛选 → [平台校验](../backend/app/log_search.py) → 原会话查看。按目标跳转使用完整容器 ID 或单元名和关联时间，不推断事件根因。查询参数与结果在单实例内存中分别限 256 和共享 128 份，295 秒失效，每两秒清扫。任务表仅保留元数据与摘要。原网站 logs.tail 仍走 log_reads。
+
+## M3.5 无人值守退出事件
+
+[独立导出器](../deploy/exit_export.py) → 受限退出事实副本 → [低权读取器](../agent/smartops_agent/exit_reader.py) → [平台判定与去重](../backend/app/exits.py) → 只追加 container_exits → [主机详情告警](../frontend/src/ContainerExits.vue) → 按全 ID 与时间联查。告警不等待用户建单。网站告警仍由原探测状态机处理。退出是一次历史事件，重新运行不自动证明故障恢复。健康度由单 API 进程短时维护，重启后等待上报。
