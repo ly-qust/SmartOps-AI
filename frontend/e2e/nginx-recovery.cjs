@@ -1,3 +1,4 @@
+const fail=require('./safe.cjs')
 // 仅供 isolated_nginx.py 调用。凭证通过匿名管道传入，不写入浏览器追踪。
 const {chromium, expect} = require('@playwright/test')
 const {readFileSync, writeFileSync, unlinkSync} = require('node:fs')
@@ -70,6 +71,7 @@ async function verify() {
     await failures.first().click()
     await expect(page.locator('details[open]')).toContainText('最终')
     await shot('history')
+    await page.getByRole('button',{name:'用户菜单'}).click()
     await button('退出登录').click()
     await expect(button('登录')).toBeVisible()
     await page.context().close()
@@ -77,4 +79,4 @@ async function verify() {
     await browser.close()
   }
 }
-verify().catch(err=>{console.error(err.name,err.message.slice(0,350));process.exitCode=1})
+verify().catch(fail)

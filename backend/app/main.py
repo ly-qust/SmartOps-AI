@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy.exc import SQLAlchemyError
 
 from .database import WrongInstance, app_engine, check_ready
-from . import exits, http, identity, ingest, queries, management, sites, log_reads, runtime_reads
+from . import model_center, ai_policy, assistant, conversations, evidence, exits, http, identity, ingest, queries, management, sites, log_reads, runtime_reads
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +38,8 @@ app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost
 http.install(app)
 for kind in runtime_reads.TOPICS:
     log_reads.CLAIMERS[kind] = runtime_reads.claim
-for router in (identity.router, ingest.router, queries.router, exits.router, management.router, sites.router, log_reads.router, runtime_reads.router):
+for router in (model_center.router, identity.router, ingest.router, queries.router, exits.router, management.router,
+               sites.router, evidence.router, ai_policy.router, assistant.router, conversations.router, log_reads.router, runtime_reads.router):
     app.include_router(router)
 
 

@@ -533,3 +533,20 @@ print("requests:", [call.args[0] for call in http.post.call_args_list])
 ## M3.5 · 可选后补实验
 
 Linux Bash、agent 目录。用项目虚拟环境运行 `.venv/bin/python -B -m pytest -p no:cacheprovider -q tests/test_exits.py`。只用本地样本与临时文件，不访问真实引擎。预测相同 ID 两次退出时哪些操作会继承，检查 project 是否在 die 后清除前次操作。失败先核对纳秒时窗和输入白名单。实机测试另行安排。
+
+## M4.2 真实模型首轮
+
+[北京百炼 Function Calling 实验](labs/M4.2-qwen.md)由作者完成首次隐藏输入与单题核对。个人掌握程度以实际反馈为准。
+
+
+[M4.3 / M4.4 本地五命令和中文语音隔离回归](reviews/M4.3-local.md) 可全自动运行，无需真实密钥。
+
+
+[M4.4 隔离复验](reviews/M4.4.md) 包含 503、流式输出、取消与切主机，无需付费调用。
+
+
+[M4.5 本机启动、退出与课程体验](labs/M4.5-course.md) · [独立审查及 C01～C08 验收矩阵](reviews/M4.5.md)。原库迁移、真实模型扩展和正式部署均未授权。
+
+### 控制台复验
+
+按[本机说明](DEPLOYMENT.md#portal)登录，查看单机数据与工作台，验证退出后无法读取受限详情。 [专项记录](reviews/Portal.md)

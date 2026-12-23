@@ -72,7 +72,7 @@ async function capture(page:Page,file:string){
   }).length)).toBe(3)
 
   expect(await page.evaluate(()=>document.body.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width)
-  await page.screenshot({fullPage:true,path:'../output/previews/m1-final/states/'+file+'.png'})
+  await page.screenshot({fullPage:true,path:'../output/previews/portal/states/'+file+'.png'})
 }
 
 test('permission changes take precedence over cached history',async({page})=>{

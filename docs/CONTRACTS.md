@@ -1,5 +1,15 @@
 # 数据库与 API 契约
 
+## Web 运维助手
+
+GET /api/v1/assistant/command-mode 返回 local、fixture 或 qwen 及实验目标。POST 主机 commands 可选严格布尔 model，默认 false。仅隔离实例提供绑定用户及主机的选择器；模型模式只接受「列出所有进程」，普通实例拒绝 model=true。模型未通过时不回退建单。浏览器停止等待不会撤销已领取命令。最多保留 6 条本页对话，切换主机清除。
+
+## 0011_fixed_ps · M4.3 首项
+
+在 runtime_reads.kind 末尾追加 commands.ps.v1，保留旧枚举次序。仅在隔离库升级。降级仅允许单步退回 0010 且无该类任务。禁止删除任务以通过降级。
+
+POST /api/v1/hosts/{host_id}/commands 只收 question，离线白名单为「列出所有进程」「列出所有进程。」「查看所有进程」。返回 read_id、expires_at。Agent 沿用 claim，类型和唯一参数 operation 均固定为 commands.ps.v1。POST /api/v1/agent/read-requests/{rid}/ps-result 仅回传租约、观测与起止时间、状态、退出码、截断和 PID/PPID 整数行。GET /api/v1/hosts/{host_id}/commands/{rid} 重新核权后展示状态和缓存结果。主机、任务号和命令由服务端绑定。试验模型选择与通用 Web 入口隔离。
+
 下节列出 M1 实际接口，后文保留长期逻辑模型与 HTTP 规划。二者有差异时，本期以 [Pydantic 模型](../backend/app/contracts.py)、[迁移序列](../backend/migrations/versions/)、[管理接口](../backend/app/management.py) 和本节为准。开发服务不公开 OpenAPI 与交互调试页。
 
 ## M1 已实现接口
@@ -228,3 +238,98 @@ Agent 沿用 `/agent/read-requests/claim`，分别以 processes.list、services.
 POST `/api/v1/agent/container-exits` 使用当前 Agent 身份。正文为 ids、sampled_ns、status、events。最多 8 个完整 ID、128 条退出、64 KiB。各事件只含 id、died_ns、exit_code、operation、operation_ns。历史窗口 300 秒，样本最多陈旧 75 秒，未来容差 5 秒。平台按已登记起点过滤。返回 inserted，重放为 0，同一事实的退出码冲突返回 409。身份失效 401、越权 403、超限 413、格式或时间异常 422。只允许上报事实，不能传入计划、严重性和任意命令。
 
 GET `/api/v1/hosts/{host_id}/container-exits` 以有效用户会话及当前主机与容器读权查询。按纳秒倒序最多 50 条，more 表示仍有更早记录。ns 以字符串保留精度，at 为 UTC。verdict 取 unexpected、planned、unknown，分别表示警告、计划内和意图未知。采集健康度 status 独立为 ok、partial、restricted、unavailable、stale 或 unknown。日志跳转仍调用独立授权的 logs.search。
+
+## M4.1 本地证据
+
+GET `/api/v1/alerts/{aid}/evidence` 使用用户会话。仅接受可选的 host_id（UUID）和 ref（最长 64 字符），禁止重复参数。无主机只返回告警、站点、探测位置、规则版本、UTC 触发前后各 5 分钟半开窗与可见未归档绑定。指定绑定后增加检查（前 200 条）、CPU 和内存原始点（前 1000 点）、各自截断标记、来源和读取时间。near 指向窗内触发时或之前最近且相距不超过该点三个采样周期的记录，缺失为 null。stale 按服务器读取时刻判断。
+
+回查传相同主机与 ref，成功返回新的证据集合与 verified。引用形式为 alert:事件号、check:检查号、log:核对任务 UUID、metric:采样行号、scope:事件号:主机 UUID。只在当前授权集合内解析。日志取同绑定最新成功或失败的核对结果，只有 unique 可带时间和上游码。范围摘要反映本次权限。未登录 401，失效引用、越权或不存在 404，格式错误或回查缺主机 422，沿用公共限流、无缓存与依赖失败处理。
+
+## M4 课程契约范围
+
+M4.2 为告警单问。后续固定命令协议仅允许枚举操作标识和版本，不接受 shell、argv、路径或脚本。目标由会话授权和 Agent 绑定确定，返回任务号、目标、实际固定命令、起止时间、退出状态、脱敏输出、截断及错误类别。M4.3 再确定字段与上限并验证兼容性。M4.4 输入只传确认后的文本，SSE 事件须绑定会话、轮次与主机，取消后停止追加。以上后续契约尚未开放。
+
+## M4.2 已实现的隔离接口
+
+以下路径均在 `/api/v1/ai` 下。使用当前登录会话，写操作同时验证 Origin 和 CSRF。默认停用。身份失效 401，权限或确认失效 403，目标不可见 404，版本冲突 409，参数或工具不合规 422，沿用 API 限流和依赖异常处理。
+
+- GET /policy 返回单问状态、版本、本机协议是否登记和零费用限制。管理员另见非敏感配置和密钥是否存在。PUT /policy 要求管理员和当前 revision，保存 settings。只允许 offline-v1、incident、固定密钥引用、1～5 秒、1～6 次申请、零费用和单来源账号名单。错误输入不能覆盖现有版本。
+- POST /alerts/{aid}/questions 要求 host_id、question（1～360 字符）、revision，route_text 默认 false。返回模型标识、工具轨迹、分段耗时、分类、事实引用和建议。ticket 可空，不能用于回查其他会话。日志未确认前无片段或上游字段。
+- POST /questions/{ticket}/preview 刷新授权并返回真实结构化脱敏投影、摘要和剩余秒数。POST /questions/{ticket}/decision 仅接收 agree 布尔值和 checksum。拒绝或同意均一次消费，不能重试。成功交给本地规则时返回 processed_offline 与新引用，不表示已外发。
+- 兼容协议以 POST {Base URL}/chat/completions 传单条确认文字与无参数工具定义。只接受一个 assistant 消息的 tool_calls，模型选择集合，服务器绑定上下文，日志需同时选检查。最大 32 KiB、禁用压缩和跳转、单次连接超时不超过两秒。未开通外部网络。
+
+## M4.2 首轮实验协议
+
+ReviewOne 仅复核第 1 题。trial_review 追加原序号、复核序号、题号、时间、目标、语料摘要、原费用。原 attempts 第 1 行保留，新增第 2 行从 pending 单次结算，独立复核不纳入原三轮统计。仅 match 通过。One 与 Run 在当前授权下均拒绝。
+
+千问 AI 平台华北 2（北京）按量付费，固定 POST https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1/chat/completions 。不回退旧域名。仅实验适配器识别 tool_calls 元素的 index，要求全组缺省或从零起逐位相等的整数。校验后去除序号并交由现有工具解析器。未来结算在同一事务追加 diagnostics(seq, code)，仅固定分类，不补写旧行。Status 只读，invalid 代表提议校验失败。
+
+[固定契约](../backend/app/qwen_contract.py)只接受题号，单次向北京百炼兼容接口发送一个独立请求，关闭思考与流式，tool_choice=auto，允许多个不同的空参数工具。按工具集合评分，允许文字澄清，不派发工具。响应限制 32 KiB。快照或用量异常保留 pending，非法工具记 invalid 并停止。账本仅存序号、时间、语料摘要、状态、费用、用量、耗时和工具名。无新增 Web API。
+
+
+## 0012_system_reads · 固定读取扩展
+
+沿用 POST /api/v1/hosts/{host}/commands 和 GET /api/v1/hosts/{host}/commands/{rid}。本地 question 必须命中 runtime_reads.INTENTS，可附单个句末问号或中文句号。model=true 仍只接受隔离选择器固定进程题。新增操作共用 POST /api/v1/agent/read-requests/{rid}/system-result，携带 operation 与原租约、观测时间、起止时间、退出码、状态和截断标记。后端按任务核对类型，只从白名单取展示命令。进程继续用 ps-result。
+
+| operation | 命令 | 成功时 items |
+|---|---|---|
+| commands.df.v1 | /usr/bin/df -h | 1～200 行 root、total、used、available、percent |
+| commands.free.v1 | /usr/bin/free -h | 1 行 total、used、available |
+| commands.ss.v1 | /usr/bin/ss -tuln | 0～500 行 protocol、port |
+| commands.uptime.v1 | /usr/bin/uptime | 1 行 minutes、load1、load5、load15 |
+
+GET /api/v1/assistant/command-mode 本地模式提供 offline_voice。POST /api/v1/assistant/local-speech 仅收 pcm 字段，Base64 编码的 16 kHz 小端有符号 16 位单声道，4800～160000 字节。返回 text 为固定中文短句或 null，绝不创建任务。
+
+
+## M4.4 告警会话与命令取消
+
+沿用 /api/v1、同源登录与 CSRF。POST /ai/conversations/{cid}/turns 使用客户端新 UUID、原 Ask 字段和正整数 aid、turn，首轮 1，此后严格递增至 1000。首轮绑定登录身份、会话、主机、告警及策略版本。并发冲突 429，轮号错位 409，越权或策略变更 403/404。POST /ai/conversations/{cid}/turns/{turn}/cancel 仅能取消本人当前轮。DELETE /ai/conversations/{cid} 关闭并清理。原单问接口仍可用。
+
+成功返回 text/event-stream，单行 JSON，LF 空行分帧。每帧携带 conversation、turn、host_id、aid、payload。tool_start 和 tool_result 只发工具名和状态，delta 分段发送 possible、unknown、actions。report 含生成时间 generated_at 和原单问报告，收到 done 后方可采用。error、取消、缺少 done 或错轮时丢弃未完成报告，不自动重试。报告里的日志票据仍需原预览与确认接口。
+
+POST /hosts/{host_id}/commands/{rid}/cancel 在当前绑定、登录和授权下返回 state。queued 或 running 可转 cancelled，终态不覆盖，迟到回传拒绝。命令展示仍通过短轮询，停止等待与已确认取消分开提示。
+
+
+## M4.5 补充
+
+诊断 focus 可返回 recovery 或 compare。delta 中 section=facts 时含 ref 和本地核验文字，最终报告仍需 done。通用模型解析拒绝混合旧 function_call。仅 qwen-loopback 测试配置支持千问索引，需匹配 model_id，仍限回环 HTTPS。course_tools 为固定问题报文及空参提议映射，无网络发送入口，不能授权派发。
+
+### M4.5 体验修订
+
+本机 local-speech 的 text 为 null 时可携带 reason 枚举 weak（置信度未达 0.75）或 no_match（未命中固定语法）。引擎异常或超时 503，繁忙 429，音频非法 422。浏览器采集最多七秒，裁剪后仍限五秒。开始语音时清空旧草稿，识别成功后仍需确认。
+
+“还有多少可用内存？”在最近六轮中优先匹配本主机成功的 free 任务，按 read_id 重新鉴权回查，标为上次值。没有对应上下文时只映射为既有 commands.free.v1。后端整句匹配，不收自定义 argv。
+
+### M4.5 隔离集中验收
+
+仅临时实例安装 course 会话。command-mode 在本机模式额外返回 course 来源说明及绑定主机。模型选择在后端门禁内完成，页面仍提交本地固定问题，不接收密钥、URL 或模型参数。第五种命令 ps 还要求本次登录会话在第八题经 Windows 本地识别命中并在 60 秒内提交确认，缺少条件返回 course_not_ready，模型拒绝返回 proposal_denied。仅部署脚本内部通过私有管道交换步骤号、固定工具名与纯文本增量，不开放通用模型代理。
+
+### 正式命令提议与执行
+
+GET /api/v1/assistant/command-mode 对获准账号额外返回 provider 和 voice_tools，缺省仍可走原本地路径。POST /api/v1/hosts/{host_id}/command-proposals 要求 consent 为布尔真，question 与 voice_intent 二选一。中文问题最多 160 字，语音仅提交登记的操作枚举。服务端按当前授权缩减五个空参数工具，严格校验模型快照、用量、单一选择、索引、参数和工具名。仅返回 ticket、host_id、command、seconds 和 remaining，不创建任务。
+
+POST /api/v1/hosts/{host_id}/command-confirmations 要求 ticket、原 command 和严格布尔 confirm。false 消费票据并放弃，true 重新核权后调用原任务入口。每会话仅一项提议，60 秒有效。主机、会话、操作者、Agent 绑定或登记范围变化均不能复用。读回与取消沿用 commands/{rid}。403 权限，409 提议失效，422 非法输入或提议，429 额度或繁忙，503 模型不可用。
+
+### 正式诊断的补充分析
+
+原 POST /api/v1/ai/conversations/{cid}/turns 仍先完成本地证据联查。启用专用出口时，report 可附 analysis，其中 brief 是基础材料、with_metrics 是可选含指标版本，refs 仅供本机回查。原始日志、日志同意票据和真实引用不会进入外部报文。
+
+POST /api/v1/ai/conversations/{cid}/turns/{number}/analysis 接受 aid、host_id、revision、brief、history 与严格布尔 consent。服务端核验用户、登录会话、当前轮号、策略、权限、预览摘要与有效期。history 为空或本会话上一条已批准上下文链的最近两组问题及回答摘录，每项最多 160 字，移除旧引用。预览只允许一次预占，不接受自造证据、重放或跨会话。模型响应仅允许纯文本，禁止工具调用。SSE 仍绑定 cid、轮次、主机及告警，新增 model_delta，随后 report 与 done。缺少终止事件时不得采用。POST 同路径加 /cancel 作废预览或中止模型流，不影响本地取证的独立取消端点。
+
+### 本机中文自由听写
+
+GET /api/v1/assistant/command-mode 中 dictation 为真才显示自由听写。POST /api/v1/assistant/local-speech 增加可选严格布尔字段 dictation，默认 false 保留固定语法。为真时返回 text 和低置信提示 review，未识别时返回空 text 与 reason。原音频大小、会话、来源、并发及频率限制不变。
+
+### SenseVoice 本机识别
+
+command-mode 可选 sensevoice 标记。仅在可自由听写且本机资源存在时显示。local-speech 需 dictation 和 sensevoice 均为 true 才允许 384000 字节以内 PCM。旧模式仍为 160000 字节。模型不可用时提示，不自动重试。
+
+
+### 千问工具选择
+
+command-mode 在提供模型时返回 allow_transcript。command-proposals 的 question、voice_intent、transcript 三选一，后者要求 transcript_consent 和 consent 均为布尔真，沿用同一短问题过滤，限题入口拒绝。其他来源不能附带真值 transcript_consent。
+
+
+### 本机网页模型配置
+
+GET /api/v1/model-center 返回版本、非敏感选项、预算和密钥存在状态。POST 同路径使用 revision、password、action，save 另带 options 和可选 key，clear 不接受额外配置。禁止查询参数，写请求不超过 4096 字节。command-proposals 可带 connection_test 配置版本，仅限固定测试题，返回 matched 与 remaining，不返回 ticket。

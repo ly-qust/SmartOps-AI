@@ -81,7 +81,7 @@ body{margin:0;background:#f3f6fa;color:#192f48;font-family:"Segoe UI","Microsoft
 .login a,.back{display:block;text-align:center;margin-top:18px;font-size:13px}
 .ticket{display:block;padding:15px;overflow-wrap:anywhere;user-select:all}
 @media(max-width:1100px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}.charts{grid-template-columns:minmax(0,1fr)}.hostList a{grid-template-columns:repeat(3,1fr)}}
-@media(max-width:850px){.console{--nav:60px}.word{display:none}.console aside{padding:0 6px}.content{padding:18px 12px}.top{padding:0 10px;gap:8px}.pushed{margin:0}.hostBar{gap:12px}.cards{gap:8px}.console .box{padding:13px}.login .box{padding:25px}.stat strong{font-size:23px}.top span:nth-child(2){display:none}.console .top button:first-child{display:none!important}.titleRow select{max-width:180px}.hostList a{display:flex;flex-wrap:wrap}.stat h3{font-size:12px;gap:4px}.console h1{font-size:21px}}
+@media(max-width:850px){.console{--nav:60px}.word{display:none}.console aside{padding:0 6px}.content{padding:18px 12px}.top{padding:0 10px;gap:8px}.pushed{margin:0}.hostBar{gap:12px}.cards{gap:8px}.console .box{padding:13px}.login .box{padding:25px}.stat strong{font-size:23px}.console .top button:first-child{display:none!important}.titleRow select{max-width:180px}.hostList a{display:flex;flex-wrap:wrap}.stat h3{font-size:12px;gap:4px}.console h1{font-size:21px}}
 
 .top .theme{margin-left:auto!important}
 .top .avatar{margin-left:0}

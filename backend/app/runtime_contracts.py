@@ -6,7 +6,7 @@ from uuid import UUID
 from pydantic import AwareDatetime, Field, model_validator
 
 from .contracts import Contract
-from .log_reads import Number
+from .log_reads import Number, SystemType
 
 ProcessName = Annotated[str,Field(pattern=r"^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,14}$")]
 UnitName = Annotated[str,Field(pattern=r"^[A-Za-z0-9_][a-zA-Z0-9_.@-]{0,95}\.service$")]
@@ -28,7 +28,13 @@ class ServiceSource(Source):
     ids: list[UnitName] = Field(min_length=1,max_length=16)
 
 
+class SystemSource(Source):
+    operation: SystemType
+
+
 class RuntimeSources(Contract):
+    command_readers: list[SystemSource] = Field(default_factory=list,max_length=400)
+    ps_readers: list[Source] = Field(default_factory=list,max_length=100)
     processes: list[ProcessSource] = Field(default_factory=list,max_length=100)
     services: list[ServiceSource] = Field(default_factory=list,max_length=100)
 
@@ -85,6 +91,88 @@ class Evidence(Contract):
         if value is not None and (not 1970 <= value.year <= 9998 or
                                   value - self.observed_at > timedelta(seconds=5)):
             raise ValueError("invalid event time")
+
+
+class PsQuery(Contract):
+    question: str = Field(min_length=1, max_length=64)
+    model: bool = Field(default=False, strict=True)
+
+
+class PsRow(Contract):
+    pid: int = Field(strict=True, ge=1, lt=2**31)
+    ppid: int = Field(strict=True, ge=0, lt=2**31)
+
+
+class CommandResult(Evidence):
+    started: AwareDatetime
+    ended: AwareDatetime
+    status: Literal["ok","restricted","failed","timeout","unavailable","limit"]
+    exit_code: Annotated[int,Field(strict=True,ge=-127,le=255)] | None
+    truncated: bool = Field(strict=True)
+
+    @model_validator(mode="after")
+    def consistency(self):
+        if not self.started <= self.ended <= self.observed_at or self.ended-self.started > timedelta(seconds=5):
+            raise ValueError("invalid timing")
+        if self.status == "ok" and self.exit_code != 0 or self.status == "failed" and not self.exit_code:
+            raise ValueError("invalid exit")
+        if self.status not in ("ok","failed") and self.exit_code is not None:
+            raise ValueError("unexpected exit")
+        return self
+
+
+class PsResult(CommandResult):
+    items: list[PsRow] = Field(max_length=1000)
+
+    @model_validator(mode="after")
+    def rows(self):
+        if (self.status == "ok") != bool(self.items) or len({p.pid for p in self.items}) != len(self.items):
+            raise ValueError("invalid rows")
+        return self
+
+
+Capacity = Annotated[str,Field(pattern=r"^[0-9]{1,6}(?:\.[0-9]{1,3})?(?:[KMGTPE]i?|B)?$")]
+
+
+class MemoryRow(Contract):
+    total: Capacity
+    used: Capacity
+    available: Capacity
+
+
+class DiskRow(MemoryRow):
+    root: bool = Field(strict=True)
+    percent: int = Field(strict=True,ge=0,le=999)
+
+
+class PortRow(Contract):
+    protocol: Literal["tcp","udp"]
+    port: int = Field(strict=True,ge=1,le=65535)
+
+
+class UptimeRow(Contract):
+    minutes: int = Field(strict=True,ge=0,lt=2**31)
+    load1: Percent
+    load5: Percent
+    load15: Percent
+
+
+class SystemResult(CommandResult):
+    operation: SystemType
+    items: list[DiskRow | MemoryRow | PortRow | UptimeRow] = Field(max_length=500)
+
+    @model_validator(mode="after")
+    def rows(self):
+        row, minimum, maximum = {
+            "commands.df.v1":(DiskRow,1,200), "commands.free.v1":(MemoryRow,1,1),
+            "commands.ss.v1":(PortRow,0,500), "commands.uptime.v1":(UptimeRow,1,1)
+        }[self.operation]
+        if self.status == "ok":
+            if not minimum <= len(self.items) <= maximum or any(type(v) is not row for v in self.items):
+                raise ValueError("wrong projection")
+        elif self.items:
+            raise ValueError("invalid failure")
+        return self
 
 
 class ProcessResult(Evidence):

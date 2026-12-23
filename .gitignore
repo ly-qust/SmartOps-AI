@@ -35,3 +35,11 @@ test-results/
 .vscode/
 .idea/
 .DS_Store
+
+# Local M4.5 browser verification only
+/output/previews/assistant/ux-*.png
+/output/previews/assistant/model-analysis-*.png
+/output/previews/commands/ux-*.png
+
+# Local console screenshots may include private host identifiers
+/output/previews/portal/

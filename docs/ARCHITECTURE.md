@@ -1,5 +1,11 @@
 # 系统架构与数据流
 
+Vue 运维助手 /#/assistant 通过登录会话访问主机和独立任务。正常部署仅使用本地固定意图。隔离验证额外挂接一次性千问选择器，后端核权后释放事务，再以固定题请求模型。返回后重新核权，再沿原任务协议执行。第 3 条业务复核详见 [M4.2-qwen](reviews/M4.2-qwen.md)。
+
+## M4.3 进程清单首条链路
+
+固定中文问句经 runtime_reads.create_ps 进入独立 commands.ps.v1 队列。沿用会话、主机授权、领取、回传、审计与限时缓存。Linux runtime_reader 显式登记后才能执行 fixed_ps.collect。模型实验仅发送合成题，单独进程读取已接受的固定提议并在一次性环境联调。在线任意输入、完整助手界面及其他命令尚未接通。
+
 M0 设计基线，M1 评审增补。图中包含长期目标，实际交付见 [TASKS](TASKS.md)。选型依据见 [DECISIONS](DECISIONS.md)，字段见 [CONTRACTS](CONTRACTS.md)。
 
 M1.2 实测 Edge → Vite 15173 → HTTPS FastAPI 18000 → MySQL 13306（均限回环）。M1.3 新增 [实测部署图与单批时序图](M1.3-REPORT.md)。隔离实验中 WSL2 的 Sampler 在主线程采样，Reporter 用独立心跳和快照线程连接 Windows 临时 HTTPS 入口。会话与设备凭证走不同的 FastAPI 依赖。写入按绑定串行化，快照、设备、待归档与审计同时提交。Vue 通过授权读接口重建视图，在线和数据时效分开判定。
@@ -185,3 +191,37 @@ sequenceDiagram
 ## M3.5 无人值守退出事件
 
 [独立导出器](../deploy/exit_export.py) → 受限退出事实副本 → [低权读取器](../agent/smartops_agent/exit_reader.py) → [平台判定与去重](../backend/app/exits.py) → 只追加 container_exits → [主机详情告警](../frontend/src/ContainerExits.vue) → 按全 ID 与时间联查。告警不等待用户建单。网站告警仍由原探测状态机处理。退出是一次历史事件，重新运行不自动证明故障恢复。健康度由单 API 进程短时维护，重启后等待上报。
+
+## M4.1 本地证据链
+
+[告警中心](../frontend/src/Sites.vue) → [独立诊断页](../frontend/src/Evidence.vue) → [告警取证接口](../backend/app/evidence.py)。先按当前网站权限枚举可见绑定，再按一台主机取检查、日志判定与 CPU、内存。回查重新解析同一范围。该路径不依赖模型或 M4.0 的离线回调。只有用户主动核对访问日志时才复用 M2 读取协议。原有网站历史页仍可独立使用。
+
+## M4 课程设计衔接
+
+M4.2 [单问](../backend/app/assistant.py) 在当前告警范围内使用工具提议、服务端校验和事实投影。M4.3～4.4 规划链路为文字或经确认的语音转写 → 当前会话及目标 → LLM 结构化提议 → 后端权限、配额与审计 → [任务状态机](../backend/app/runtime_reads.py) → [Agent 领取](../agent/smartops_agent/read_requests.py) → 独立低权只读适配器 → 安全结果 → SSE 与引用回查。模型不持有主机身份。执行结果默认仅在本地展示。
+
+现有 [runtime_reader](../agent/smartops_agent/runtime_reader.py) 只接受已登记 ids，不能放宽到列出所有进程。新增操作应独立授权，复用租约、到期、撤销、幂等和权限机制，保留原工具语义。M3 容器导出器维持隔离。
+
+## M4.2 首轮真实模型实验
+
+[PowerShell 入口](../deploy/qwen-trial.ps1)启动独立进程。qwen_trial 负责终端与本地计数，qwen_contract 固定语料、请求和评分，qwen_transport 验证北京百炼 TLS 并单次发送。复用 function_calling 的描述与解析，结果仅进入本机统计。与 Web 助手、Agent 执行和业务数据库隔离。详见[实验手册](labs/M4.2-qwen.md)。
+
+
+## M4.3 和 M4.4 本地链路
+
+CommandAssistant.vue 保留当前主机六轮。语音仅填入问题，确认后与键盘复用同一入口。摘要追问按上次成功任务 ID 重新请求授权，刷新用固定问法重新建单。runtime_reads.py 选择操作并复核授权，runtime_reader.py 校验本机白名单，fixed_ps.py 执行并投影，SystemResult 再校验类型。模型无权决定参数或接收结果。详见[验证记录](reviews/M4.3-local.md)。
+
+
+## M4.4 诊断会话
+
+Assistant.vue → diagnosticStream.ts → conversations.py → assistant.diagnose → 原证据与日志门禁。同步取证由有界工作线程处理，线程独占短事务，事件队列将工具状态送回异步流，网络消费不占用数据库锁。摘要追问沿用方向，不沿用证据。命令助手从主机详情弹窗进入时锁定目标。详见[工程审查](reviews/M4.4.md)。
+
+
+## M4.5 隔离实例
+
+[一键入口](../deploy/experience.ps1) 独立启动 [体验程序](../backend/tests/isolated_experience.py)，组合回环 HTTPS、临时 MySQL、WSL 真实采样与固定读取、本机 503/200 入口和独立 Edge。体验模式无付费连接。诊断事务与复核边界见[审查报告](reviews/M4.5.md)。
+
+
+### 本机网页模型配置
+
+portal.py 在独立实例锁内恢复 Center。Models.vue 只读状态及写入凭证，运行期切换 Provider。提议、诊断、配额与 Agent 链路沿用已有接口。详见 [复核](reviews/Model-center.md)。

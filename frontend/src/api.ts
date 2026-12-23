@@ -25,9 +25,9 @@ export class ApiError extends Error {
 export const useSession = defineStore('session', () => {
   const user = ref<Identity | null>(null)
   async function api<T>(path:string, method='GET', body?:unknown, signal?:AbortSignal):Promise<T> {
-    const timeout = AbortSignal.timeout(8000)
+    const timeout = AbortSignal.timeout(method==='POST' && (path.endsWith('/commands')||path.endsWith('/command-proposals')) ? 35000 : 8000)
     const res = await fetch('/api/v1/' + path, {
-      method, signal: signal ? AbortSignal.any([signal, timeout]) : timeout, cache:'no-store',
+      method, mode:'same-origin', redirect:'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout, cache:'no-store',
       headers: {'Content-Type':'application/json', 'X-CSRF-Token':user.value?.csrf || ''},
       body: body === undefined ? undefined : JSON.stringify(body)
     })
@@ -44,6 +44,12 @@ export const useSession = defineStore('session', () => {
       Object.assign(codes,{invalid_policy:'出口或邮件配置不可用，请检查私有配置',site_exists:'该网站名称或目标已登记',
         site_busy:'检查进行中或仍有活动故障，暂不能更改规则',already_handled:'处理状态已变化，请刷新',invalid_rights:'请核对账号角色和读取范围'})
       const code=await res.json().then(data=>data?.error?.code).catch(()=>undefined)
+      Object.assign(codes,{center_disabled:'仅限默认本机控制台的 ops-local 管理员，终端指定模型时不可用',
+        center_stale:'配置已变更，请重新加载',center_busy:'正在使用模型，请稍后再修改',reauth_failed:'管理员密码验证失败',
+        center_storage:'本机密钥存储不可用，未应用更改',invalid_key:'密钥格式不符合要求',key_required:'请先填写 API Key'})
+      Object.assign(codes,{model_scope:'请核对本次授权顺序、语音来源和诊断材料，未占用额度。',model_budget:'模型累计预算已用完',model_busy:'模型请求过于频繁，请稍后再试',
+        unsafe_question:'仅支持不含地址、敏感字段和操作指令的中文只读问题',model_unavailable:'模型暂不可用，本次不会重试',
+        model_denied:'未获模型调用权限',proposal_expired:'提议已失效或已使用',course_not_ready:'请在语音环节重新使用 Windows 离线输入，核对原句并在 60 秒内确认。',proposal_denied:'模型未返回有效的单项提议，已停止派发',read_only_scope:'仅允许白名单只读查询，已拒绝此操作'})
       throw new ApiError(res.status, codes[code] || reasons[res.status] || '请求失败，请检查服务连接')
     }
     return res.status === 204 ? undefined as T : res.json()

@@ -1,4 +1,5 @@
 """共享只读任务。路由指定类型，领取、回传和用户读回都必须匹配同一类型与绑定。"""
+from contextlib import contextmanager
 from datetime import timedelta
 import hashlib
 import json
@@ -7,14 +8,15 @@ import time
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import OperationalError
 
-from . import containers, log_search
+from . import command_model, containers, log_search, local_speech
 from .database import PRIVATE, app_engine, verify_instance
 from .log_reads import Agent, DB, User, naive
-from .runtime_contracts import ProcessResult, ServiceResult, RuntimeSources
+from .runtime_contracts import ProcessResult, ServiceResult, RuntimeSources, PsQuery, PsResult, SystemResult
 from .security import audit, new_id, one, reject, session_user, stamp, utc
 
 router = APIRouter(prefix="/api/v1")
@@ -23,7 +25,18 @@ CONTAINERS = "containers.list"
 PROCESSES = "processes.list"
 SERVICES = "services.status"
 LOGS = "logs.search"
-TOPICS = {CONTAINERS:"containers", PROCESSES:"processes", SERVICES:"services", LOGS:"logs"}
+PS = "commands.ps.v1"
+TOPICS = {CONTAINERS:"containers", PROCESSES:"processes", SERVICES:"services", LOGS:"logs", PS:"ps"}
+COMMANDS = {PS:"/usr/bin/ps -ef", "commands.df.v1":"/usr/bin/df -h", "commands.free.v1":"/usr/bin/free -h",
+            "commands.ss.v1":"/usr/bin/ss -tuln", "commands.uptime.v1":"/usr/bin/uptime"}
+TOPICS.update({kind:kind.split(".")[1] for kind in COMMANDS})
+INTENTS = {phrase:kind for kind, phrases in (
+    (PS,("列出所有进程","查看所有进程")),
+    ("commands.df.v1",("查看磁盘使用情况","查看磁盘空间","磁盘呢","磁盘还剩多少空间","还有多少可用磁盘空间")),
+    ("commands.free.v1",("查看内存使用情况","查看内存","内存呢","还有多少可用内存","可用内存还有多少","内存还剩多少","查看可用内存","内存还剩多少可用","剩余内存是多少")),
+    ("commands.ss.v1",("查看网络监听端口","查看监听端口","端口呢")),
+    ("commands.uptime.v1",("查看系统运行时间","系统运行多久了","运行时间呢"))
+) for phrase in phrases}
 
 
 def creation_session():
@@ -88,11 +101,20 @@ def authorize(db, host, uid, sid, kind, search=None):
             sources = containers.Sources.model_validate_json(path.read_bytes()).sources
         else:
             cfg = RuntimeSources.model_validate_json(path.read_bytes())
-            sources = cfg.processes if kind == PROCESSES else cfg.services
+            sources = {PS:cfg.ps_readers, PROCESSES:cfg.processes, SERVICES:cfg.services}.get(kind, [])
+            if kind in COMMANDS and kind != PS:
+                sources = [s for s in cfg.command_readers if s.operation == kind]
         source, = [s for s in sources if str(s.host_id) == host]
     except (OSError, ValueError):
         return None
-    if uid not in source.readers or len(set(source.ids)) != len(source.ids):
+    if uid not in source.readers:
+        return None
+    if kind in COMMANDS:
+        row = binding(db,host,uid,sid,source.agent_id)
+        if row and row["role"] in ("admin","operator"):
+            return dict(row,params={"operation":kind},scope=hashlib.sha256(source.model_dump_json().encode()).hexdigest())
+        return None
+    if len(set(source.ids)) != len(source.ids):
         return None
     row=binding(db,host,uid,sid,source.agent_id)
     if row:
@@ -101,7 +123,7 @@ def authorize(db, host, uid, sid, kind, search=None):
 
 def binding(db,host,uid,sid,agent_id):
     now = utc()
-    return one(db, """SELECT a.id agent,h.id host FROM hosts h
+    return one(db, """SELECT a.id agent,h.id host,u.role FROM hosts h
         JOIN agents a ON h.active_agent_id=a.id AND a.host_id=h.id
         JOIN agent_credentials c ON c.agent_id=a.id
         JOIN sessions s ON s.id=:sid JOIN users u ON s.user_id=u.id
@@ -142,7 +164,7 @@ def current(db, job):
         return job.state
     if job.deadline <= utc():
         state = "expired"
-    elif job.claims >= 2 and job.until_at <= utc():
+    elif job.claims >= (1 if job.kind in COMMANDS else 2) and job.until_at <= utc():
         state = "failed"
     else:
         return job.state
@@ -152,6 +174,16 @@ def current(db, job):
 
 def create(host_id, request, db, user, kind, query=None):
     lock_binding(db, host_id)
+    if kind in COMMANDS:
+        # 管理操作先锁账号再锁绑定。这里已持有绑定，禁止反向等待管理事务。
+        try:
+            one(db,"SELECT id FROM users WHERE id=:id FOR UPDATE NOWAIT",id=user.id)
+        except OperationalError as exc:
+            if exc.orig.args[0] != 3572:
+                raise
+            db.rollback()
+            verify_instance(db.connection())
+            reject(db,request,429,"read_busy",user.id)
     one(db,"SELECT id FROM sessions WHERE id=:id FOR UPDATE", id=user.sid)
     search=None
     prior_scope=None
@@ -181,6 +213,14 @@ def create(host_id, request, db, user, kind, query=None):
         LIMIT 1 FOR UPDATE""",sid=user.sid,kind=kind,aid=scope["agent"],scope=scope["scope"],now=now)
     if row:
         return dict(read_id=row.id,expires_at=stamp(row.deadline))
+    if kind in COMMANDS:
+        # 绑定锁串行同主机，用户锁串行跨会话建单。任一维度最多一项在途、每分钟六次。
+        counts = one(db, """SELECT COUNT(*) n,
+            SUM(state IN ('queued','running') AND deadline>:now) active FROM runtime_reads
+            WHERE kind LIKE 'commands.%' AND created_at>:cutoff AND (user_id=:uid OR host_id=:host)""",
+            now=now,uid=user.id,host=scope["host"],cutoff=now-timedelta(minutes=1))
+        if counts["n"] >= 6 or counts["active"]:
+            reject(db,request,429,"read_busy",user.id)
     if db.scalar(text("""SELECT COUNT(*) FROM runtime_reads WHERE session_id=:sid
         AND deadline>:now AND state IN ('queued','running')"""),dict(sid=user.sid,now=now)) >= 4:
         reject(db, request, 429, "read_busy", user.id)
@@ -240,12 +280,16 @@ def submit(rid, data, request, db, agent, kind):
     if kind == LOGS:
         if not data.matches(scope["params"],scope["boundary"]):
             reject(db,request,422,"invalid_log_page",agent.id,"agent")
+    elif kind in COMMANDS:
+        if naive(data.started) < job.created_at - timedelta(seconds=5) or data.observed_at-data.ended > timedelta(seconds=5):
+            reject(db,request,422,"invalid_sample",agent.id,"agent")
+        times.extend((data.started, data.ended))
     elif kind == CONTAINERS:
         names = {row.id for row in data.items}
         times.extend([data.sampled_at, *(i.sample.at for i in data.items if i.sample)])
     else:
         names = {row.name for row in data.items}
-    if kind != LOGS and (not names.issubset(scope["params"]["ids"]) or (
+    if kind != LOGS and kind not in COMMANDS and (not names.issubset(scope["params"]["ids"]) or (
             kind == SERVICES and data.status == "ok" and names != set(scope["params"]["ids"]))):
         reject(db,request,403,"resource_denied",agent.id,"agent")
     now = utc()
@@ -255,6 +299,8 @@ def submit(rid, data, request, db, agent, kind):
         completed_at=:ts WHERE id=:id"""),dict(digest=digest,ts=now,id=job.id))
     audit(db,request,TOPICS[kind]+".result."+job.id,agent.id,agent.host_id,data.status,"agent")
     content = data.model_dump(mode="json",exclude={"lease_id"})
+    if kind in COMMANDS:
+        content.update(command=COMMANDS[kind], host_id=job.public_id, read_id=job.id)
     # 缓存键包含本次摘要，事务回滚或重放均不能读出未提交的内容。
     key = (job.id, digest)
     with _lock:
@@ -295,6 +341,242 @@ def request_read(host_id, data, request, db, user, kind):
     if data or request.query_params:
         reject(db,request,403,"read_only_scope",user.id)
     return create(host_id,request,db,user,kind)
+
+
+@router.post("/hosts/{host_id}/commands",status_code=202)
+def create_ps(host_id: UUID, data: PsQuery, request: Request, db: CreationDB, user: Creator):
+    phrase = data.question[:-1] if data.question.endswith(("。","？","?")) else data.question
+    kind = INTENTS.get(phrase)
+    if request.query_params or not kind:
+        reject(db,request,403,"read_only_scope",user.id)
+    selector = getattr(request.app.state, "ps_selector", None)
+    course = getattr(request.app.state,"course",None)
+    if course is not None:
+        # 仅隔离启动器安装此门禁。远程等待前释放事务，之后按同一绑定重新授权。
+        scope = authorize(db,str(host_id),user.id,user.sid,kind)
+        if selector or data.model or not scope or not course.accepts(user,str(host_id)):
+            reject(db,request,403,"runtime_denied",user.id)
+        audit(db,request,"ps.proposal",user.id,scope["host"])
+        db.commit()
+        if not course.command(user,str(host_id),kind,data.question):
+            reject(db,request,409,"proposal_denied" if course.failed else "course_not_ready",user.id)
+        lock_binding(db,host_id)
+        if scope != authorize(db,str(host_id),user.id,user.sid,kind):
+            reject(db,request,403,"runtime_denied",user.id)
+    elif data.model or selector is not None:
+        if (not data.model or selector is None or data.question != "列出所有进程"
+                or selector.target != (user.id,str(host_id))):
+            reject(db,request,403,"runtime_denied",user.id)
+        scope = authorize(db,str(host_id),user.id,user.sid,PS)
+        if not scope:
+            reject(db,request,403,"runtime_denied",user.id)
+        audit(db,request,"ps.proposal",user.id,scope["host"])
+        db.commit()
+        # 不在模型等待期间占用业务连接。只取工具枚举，后续 create 重新校验权限。
+        try:
+            proposal = selector.select()
+        except Exception:
+            proposal = None
+        if proposal != "list_processes":
+            reject(db,request,409,"proposal_denied",user.id)
+        lock_binding(db,host_id)
+        if scope != authorize(db,str(host_id),user.id,user.sid,PS):
+            reject(db,request,403,"runtime_denied",user.id)
+    return create(host_id,request,db,user,kind)
+
+
+def command_provider(request,user):
+    state = request.app.state
+    model = getattr(state,"command_model",None)
+    if (model and model.permits(user) and not getattr(state,"course",None)
+            and not getattr(state,"ps_selector",None)):
+        return model
+    return None
+
+
+def permits_transcript(model):
+    return getattr(model,"allow_transcript",False) is True and getattr(model,"scope",None) is None
+
+
+@router.post("/hosts/{host_id}/command-proposals")
+def propose_command(host_id: UUID, data: command_model.Question, request: Request, db: CreationDB, user: Creator):
+    """仅申请工具。先核权及提交费用预占，等待网络期间不占数据库连接。"""
+    model = command_provider(request,user)
+    host = str(host_id)
+    if (not model or not data.consent or request.query_params or
+            (data.transcript is not None and not permits_transcript(model))):
+        reject(db,request,403,"model_denied",user.id)
+    try:
+        message = data.message()
+    except ValueError:
+        reject(db,request,422,"unsafe_question",user.id)
+    if data.connection_test and (not hasattr(model,"admin_id") or data.question!="这台机器开机多久了？"):
+        reject(db,request,403,"model_denied",user.id)
+    if not model.operation.acquire(False):
+        reject(db,request,429,"model_busy",user.id)
+    try:
+        if data.connection_test and str(data.connection_test)!=request.app.state.model_center.revision:
+            reject(db,request,409,"center_stale",user.id)
+        command_model.lock_quota(db,request,user,model)
+        # 不向模型发送主机、账号或历史。将工具范围缩小到当前可见集合。
+        scopes = {kind:s for kind in COMMANDS if (s:=authorize(db,host,user.id,user.sid,kind))}
+        if hasattr(model,"admin_id") and any(s["role"]!="admin" for s in scopes.values()):
+            reject(db,request,403,"model_denied",user.id)
+        if data.connection_test and "commands.uptime.v1" not in scopes:
+            reject(db,request,403,"runtime_denied",user.id)
+        if not scopes or (data.voice_intent and data.voice_intent not in scopes):
+            reject(db,request,403,"runtime_denied",user.id)
+        remaining = command_model.reserve(db,request,user,model,next(iter(scopes.values()))["host"],"command",data)
+        async def before_send():
+            # 当前同步路由的私有事件循环。TLS 建连后复核全部即将披露的工具范围。
+            with contextmanager(creation_session)() as current:
+                if command_provider(request,user) is not model or any(
+                        authorize(current,host,user.id,user.sid,k)!=scope for k,scope in scopes.items()):
+                    raise PermissionError
+        try:
+            kind,prompt,completion = model.propose(message,scopes,before_send)
+        except Exception as exc:
+            verify_instance(db.connection())
+            if isinstance(exc,PermissionError):
+                reject(db,request,403,"runtime_denied",user.id)
+            # 不回传供应商响应、请求头或底层异常。
+            if isinstance(exc,(ValueError,KeyError,TypeError,AttributeError,RecursionError)):
+                reject(db,request,422,"proposal_denied",user.id)
+            reject(db,request,503,"model_unavailable",user.id)
+        verify_instance(db.connection())
+        if data.voice_intent and kind!=data.voice_intent:
+            reject(db,request,422,"proposal_denied",user.id)
+        if (command_provider(request,user) is not model or kind not in scopes or
+                scopes[kind]!=authorize(db,host,user.id,user.sid,kind)):
+            reject(db,request,403,"runtime_denied",user.id)
+        if data.connection_test:
+            matched = kind=="commands.uptime.v1"
+            audit(db,request,"ai.config.test",user.id,result="match" if matched else "mismatch")
+            db.commit()
+            return dict(matched=matched,remaining=remaining)
+        audit(db,request,"ai.propose."+kind,user.id,scopes[kind]["host"],f"{prompt}/{completion}")
+        db.commit()
+        try:
+            ticket = model.remember(user,host,kind,scopes[kind])
+        except ValueError:
+            verify_instance(db.connection())
+            reject(db,request,429,"model_busy",user.id)
+        return dict(ticket=ticket,command=COMMANDS[kind],host_id=host,seconds=60,remaining=remaining)
+    finally:
+        model.operation.release()
+
+
+@router.post("/hosts/{host_id}/command-confirmations",status_code=202)
+def confirm_command(host_id: UUID, data: command_model.Confirmation, request: Request, db: CreationDB, user: Creator):
+    model = command_provider(request,user)
+    if not model or request.query_params:
+        reject(db,request,403,"model_denied",user.id)
+    if not model.operation.acquire(False):
+        reject(db,request,409,"center_busy",user.id)
+    try:
+        if command_provider(request,user) is not model:
+            reject(db,request,409,"proposal_expired",user.id)
+        return confirm_active(host_id,data,request,db,user,model)
+    finally:
+        model.operation.release()
+
+
+def confirm_active(host_id,data,request,db,user,model):
+    choice = model.consume(user,str(host_id),data.ticket)
+    if not choice or COMMANDS.get(choice[0])!=data.command:
+        reject(db,request,409,"proposal_expired",user.id)
+    if not data.confirm:
+        audit(db,request,"ai.discard",user.id)
+        db.commit()
+        return dict(discarded=True)
+    kind,scope = choice
+    lock_binding(db,host_id)
+    if scope!=authorize(db,str(host_id),user.id,user.sid,kind):
+        reject(db,request,403,"runtime_denied",user.id)
+    audit(db,request,"ai.confirm."+kind,user.id,scope["host"])
+    return create(host_id,request,db,user,kind)
+
+
+@router.get("/assistant/command-mode")
+def command_mode(request: Request, user: User):
+    selector = getattr(request.app.state,"ps_selector",None)
+    if selector and selector.target[0] == user.id:
+        return dict(mode=selector.mode,host=selector.target[1])
+    course = getattr(request.app.state,"course",None)
+    if course is not None:
+        return dict(mode="local",host=course.host,course=course.label,
+                    offline_voice=course.bind(user) and local_speech.enabled(request))
+    info = dict(mode="local",host=None,offline_voice=local_speech.enabled(request))
+    model = command_provider(request,user)
+    info["dictation"] = info["offline_voice"] and getattr(getattr(request.app.state,"command_model",None),"scope",None) is None
+    if info["dictation"] and local_speech.sensevoice_worker.installed():
+        info["sensevoice"] = True
+    if model:
+        info.update(allow_transcript=permits_transcript(model),provider=model.label,voice_tools={COMMANDS[k]:dict(id=k,text=v[1])
+                    for k,v in command_model.TOOLS.items()})
+    return info
+
+
+@router.post("/assistant/local-speech")
+def local_voice(request: Request, data: local_speech.Audio, user: User):
+    course = getattr(request.app.state,"course",None)
+    if data.dictation:
+        # 自由听写不参与课程实验，也不签发任何模型语音授权。
+        if course is not None or getattr(getattr(request.app.state,"command_model",None),"scope",None) is not None:
+            raise HTTPException(403,"speech_disabled")
+        return local_speech.transcribe(request,data)
+    if course is not None:
+        generation = course.begin_voice(user)
+        if not generation:
+            raise HTTPException(409,"course_not_ready")
+    scope = getattr(command_provider(request,user),"scope",None)
+    if scope is not None:
+        scope.voice(None)
+    reply = local_speech.transcribe(request,data)
+    if scope is not None and reply.get("text")=="列出所有进程":
+        scope.voice(user.sid)
+    if course is not None and reply.get("text")=="列出所有进程":
+        course.voice(user,generation)
+    return reply
+
+
+@router.get("/hosts/{host_id}/commands/{rid}")
+def status_ps(host_id: UUID, rid: UUID, request: Request, db: DB, user: User):
+    kind = db.scalar(text("SELECT kind FROM runtime_reads WHERE id=:rid AND user_id=:uid AND session_id=:sid"),
+                     dict(rid=str(rid),uid=user.id,sid=user.sid))
+    if kind not in COMMANDS:
+        reject(db,request,404,"unknown_read",user.id)
+    return status(host_id,rid,request,db,user,kind)
+
+
+@router.post("/hosts/{host_id}/commands/{rid}/cancel")
+def cancel_command(host_id: UUID, rid: UUID, request: Request, db: DB, user: User):
+    # 与领取、提交按相同顺序锁绑定和任务。已领取的进程可能仍在运行，拒收迟到结果。
+    lock_binding(db, host_id)
+    job = one(db, """SELECT r.*,h.public_id FROM runtime_reads r JOIN hosts h ON h.id=r.host_id
+              WHERE r.id=:rid AND h.public_id=:host AND r.user_id=:uid AND r.session_id=:sid FOR UPDATE""",
+              rid=str(rid),host=str(host_id),uid=user.id,sid=user.sid)
+    if not job or job.kind not in COMMANDS:
+        reject(db,request,404,"unknown_read",user.id)
+    if not valid(db,job):
+        reject(db,request,403,"runtime_denied",user.id)
+    state = current(db,job)
+    if state in ("queued","running"):
+        finish(db,job,"cancelled")
+        audit(db,request,TOPICS[job.kind]+".cancel."+job.id,user.id,job.host_id,state)
+        state = "cancelled"
+    db.commit()
+    return {"state":state}
+
+
+@router.post("/agent/read-requests/{rid}/system-result",status_code=204)
+def submit_system(rid: UUID, data: SystemResult, request: Request, db: DB, agent: Agent):
+    return submit(rid,data,request,db,agent,data.operation)
+
+
+@router.post("/agent/read-requests/{rid}/ps-result",status_code=204)
+def submit_ps(rid: UUID, data: PsResult, request: Request, db: DB, agent: Agent):
+    return submit(rid,data,request,db,agent,PS)
 
 
 @router.post("/hosts/{host_id}/containers",status_code=202)

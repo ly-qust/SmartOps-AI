@@ -56,8 +56,8 @@ class Receiver(socketserver.StreamRequestHandler):
 
 
 @contextmanager
-def server(kind,handler,tls=False):
-    with kind(("127.0.0.1",0),handler) as service:
+def server(kind,handler,tls=False,*,port=0):
+    with kind(("127.0.0.1",port),handler) as service:
         if tls:
             ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ctx.load_cert_chain(PRIVATE/"tls/server.pem",PRIVATE/"tls/server.key")

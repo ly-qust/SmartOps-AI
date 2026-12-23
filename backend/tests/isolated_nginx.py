@@ -109,15 +109,17 @@ def test_nginx(isolated_mysql, monkeypatch):
 
 
 @contextmanager
-def api_server(monkeypatch):
+def api_server(monkeypatch, account=None, *, console=False):
     tls = database.PRIVATE/'tls'
     frontend = ROOT/'frontend'
     monkeypatch.setattr(app.router,'routes',app.router.routes.copy())
-    app.mount('/',StaticFiles(directory=frontend/'dist',html=True))
+    directory = ROOT/'.local/console-dist' if console else frontend/'dist'
+    app.mount('/',StaticFiles(directory=directory,html=True))
     api = uvicorn.Server(uvicorn.Config(app,ssl_keyfile=str(tls/'server.key'),ssl_certfile=str(tls/'server.pem'),
                          log_level='warning',proxy_headers=False,access_log=False))
-    account = dict(login='drill-admin',password=issue())
-    provision(**account)
+    if account is None:
+        account = dict(login='drill-admin',password=issue())
+        provision(**account)
     with socket.socket() as sock:
         sock.bind(('127.0.0.1',0))
         url = f'https://127.0.0.1:{sock.getsockname()[1]}'

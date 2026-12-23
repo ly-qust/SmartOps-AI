@@ -26,7 +26,9 @@ const changes=computed(()=>points.value.filter(p=>p.changes?.length))
 const zone=Intl.DateTimeFormat().resolvedOptions().timeZone
 const date=(s?:string|null)=>s?new Date(s).toLocaleString('zh-CN',{hour12:false}):'—'
 const link=(id:string)=>({path:'/sites',query:{id}})
-const counts=computed(()=>['ok','fail','unknown'].map(k=>({state:k,count:sites.value.filter(s=>s.state===k).length})))
+const filterText=ref('')
+const lastCheck=computed(()=>history.value?.items.at(-1))
+const counts=computed(()=>['ok','fail','unknown'].map(k=>({state:k,count:sites.value.filter(s=>(s.stale?'unknown':s.state)===k).length})))
 const currentHost=computed(()=>history.value?.hosts.find(h=>h.id===host.value))
 let controller:AbortController|undefined
 function clear(){
@@ -80,6 +82,7 @@ async function load(){
     error.value=e instanceof ApiError&&e.status===404?'网站接口或授权不可用，请核对后端版本及权限':(e as Error).message
   }finally{if(!signal.aborted)busy.value=false}
 }
+watch(alertView,()=>{filterText.value=''})
 watch(()=>route.fullPath,()=>{clear();anchor.value=0;void load()},{immediate:true})
 const timer=setInterval(()=>{if(!document.hidden&&!saving.value&&!busy.value)void load()},10000)
 onBeforeUnmount(()=>{clearInterval(timer);controller?.abort()})
@@ -128,17 +131,19 @@ async function act(action:string){
 </div>
 <div class="columns">
 <div class="box catalog">
+<input aria-label="筛选当前列表" type="search" placeholder="按名称筛选本页" v-model.trim="filterText">
 <h3>{{alertView?'事件记录':'授权网站'}}</h3>
 <p v-if="busy&&!sites.length">正在加载…</p>
+<p v-if="filterText && !(alertView?episodes:sites).some(row=>row.name.includes(filterText))">本页无匹配结果 <button class="secondary" @click="filterText=''">清空筛选</button></p>
 <template v-if="alertView">
-<router-link v-for="a in episodes" :key="a.id" :class="{chosen:a.id===incident?.id}" :to="{path:'/alerts',query:{aid:a.id}}">
+<router-link v-for="a in episodes.filter(a=>a.name.includes(filterText))" :key="a.id" :class="{chosen:a.id===incident?.id}" :to="{path:'/alerts',query:{aid:a.id}}">
  <b>{{a.name}} · #{{a.id}}</b><span :class="a.recovered_at?'ok':'fail'">{{a.recovered_at?'已恢复':'故障持续'}} · {{labels[a.handling]}}</span>
  <small>{{date(a.fired_at)}} · {{labels[a.level]}}</small>
 </router-link>
 <div class="actions"><button v-if="cursors.length" :disabled="busy" @click="page(true)">上一页</button><button v-if="next" :disabled="busy" @click="page(false)">下一页</button></div>
 </template>
 <template v-else>
-<router-link v-for="s in sites" :key="s.id" :class="{chosen:s.id===site?.id}" :to="link(s.id)">
+<router-link v-for="s in sites.filter(s=>s.name.includes(filterText))" :key="s.id" :class="{chosen:s.id===site?.id}" :to="link(s.id)">
   <b>{{s.name}}</b><span :class="s.state">● {{labels[s.state]}} · {{s.location}}</span>
   <small>{{s.active_id?'活动故障 #'+s.active_id:'无活动故障'}} · {{s.rule.interval_s}} 秒</small>
 </router-link>
@@ -154,6 +159,8 @@ async function act(action:string){
 <div>首次异常<b>{{date(incident.first_at)}}</b></div><div>触发<b>{{date(incident.fired_at)}}</b></div>
 <div>恢复首点<b>{{date(incident.good_at)}}</b></div><div>确认恢复<b>{{date(incident.recovered_at)}}</b></div>
 </div>
+<div class="diagnose"><router-link :to="{name:'evidence',params:{aid:incident.id}}">本地诊断 · 联查证据 →</router-link>
+<span>核对触发检查、主机负载与日志，向告警助手追问</span></div>
 <h3>通知与人工处理</h3>
 <p v-if="!detail.mail.length">本次事件未启用邮件</p>
 <p v-for="m in detail.mail" :key="m.transition_name">{{labels[m.transition_name]}}邮件 · {{labels[m.state]}} · 尝试 {{m.attempts}} 次　{{m.reason?labels[m.reason]:''}}</p>
@@ -166,6 +173,11 @@ async function act(action:string){
 </section>
 <section v-else-if="!alertView" class="box">
 <div class="titleRow"><h2>{{site.name}}</h2><b :class="site.state">● {{site.stale?'调度缺测':labels[site.state]}}</b></div>
+<div v-if="lastCheck" class="readings">
+  <span>窗口末次 HTTP<b>{{lastCheck.attempts.at(-1)?.status??'—'}}</b></span>
+  <span>末次响应时间<b>{{lastCheck.attempts.at(-1)?.ms==null?'—':lastCheck.attempts.at(-1)?.ms+' ms'}}</b></span>
+  <span>计划检查时间<b>{{date(lastCheck.scheduled_at)}}</b></span>
+</div>
 <p>{{site.location}} / {{site.endpoint}}　每 {{site.rule.interval_s}} 秒 · 超时 {{site.rule.timeout_s}} 秒 · 最多重试 {{site.rule.retries}} 次</p>
 <p>正常码 {{site.rule.codes.join(' / ')}}　连续 {{site.rule.failures}} 次失败触发{{labels[site.rule.level]}}，连续 {{site.rule.successes}} 次成功恢复</p>
 <p>规则 v{{site.version}} · 最近判定 {{date(site.last_at)}} · 连续 {{site.streak}} 次　邮件 {{site.mail_enabled?'已启用':'未启用'}}</p>
@@ -230,6 +242,8 @@ async function act(action:string){
 </section>
 </template>
 <style scoped>
+.diagnose{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:16px 0;padding:12px;background:#2587cc12;border-radius:10px}
+.diagnose a{padding:10px 14px;border-radius:7px;color:white;background:#1864b6;font-weight:600}
 .sites{overflow-wrap:anywhere}
 .summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 .summary b{display:block;font-size:26px;margin-top:9px}

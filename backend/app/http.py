@@ -26,8 +26,8 @@ def error(request, status, code):
 async def guard(request: Request, call_next):
     request.state.rid = new_id()
     if request.url.path.startswith("/api/"):
-        login = request.url.path == "/api/v1/session" and request.method == "POST"
-        key = (request.client.host if request.client else "local", login)
+        login = request.url.path in ("/api/v1/session", "/api/v1/model-center") and request.method == "POST"
+        key = (request.client.host if request.client else "local", request.url.path if login else False)
         hits, now = attempts[key], time.monotonic()
         while hits and now-hits[0] > 60:
             hits.popleft()
@@ -40,11 +40,16 @@ async def guard(request: Request, call_next):
             size = request.headers.get("content-length", "")
             limit = 65536 if (request.url.path.startswith("/api/v1/agent/read-requests/")
                               or request.url.path == "/api/v1/agent/container-exits") else MAX_BODY
+            if request.url.path == "/api/v1/model-center":
+                limit = 4096
             if not size.isdigit() or len(size)>8 or int(size)>limit:
                 return error(request, 413, "size_limit")
             if int(size) and request.headers.get("content-type", "").split(";")[0] != "application/json":
                 return error(request, 415, "json_required")
     response = await call_next(request)
+    if response.headers.get("content-type", "").startswith("text/html"):
+        response.headers["Content-Security-Policy"] = "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        response.headers["X-Frame-Options"] = "DENY"
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Request-ID"] = request.state.rid
     return response

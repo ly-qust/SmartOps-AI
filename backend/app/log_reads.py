@@ -36,7 +36,8 @@ class Query(Contract):
     check_id: Number
 
 
-ReadType = Literal["logs.tail", "logs.search", "containers.list", "processes.list", "services.status"]
+SystemType = Literal["commands.df.v1","commands.free.v1","commands.ss.v1","commands.uptime.v1"]
+ReadType = Literal["logs.tail", "logs.search", "containers.list", "processes.list", "services.status", "commands.ps.v1"] | SystemType
 
 
 class Claim(Contract):
@@ -80,7 +81,7 @@ def naive(value):
     return value.astimezone(timezone.utc).replace(tzinfo=None)
 
 
-def authorize(db, uid, sid):
+def authorize(db, uid, sid, *, lock=True):
     """来源白名单、有效会话、网站和主机读权缺一不可。管理员也须列入来源。"""
     try:
         if CONFIG.stat().st_size > 16384:
@@ -103,7 +104,7 @@ def authorize(db, uid, sid):
         AND s.touched_at>:cutoff AND a.revoked_at IS NULL AND h.archived_at IS NULL
         AND c.revoked_at IS NULL AND c.expires_at>:now
         AND (u.role='admin' OR (u.role IN ('viewer','operator') AND g.enabled=1
-        AND JSON_CONTAINS(r.rights,'"read"'))) FOR SHARE""",
+        AND JSON_CONTAINS(r.rights,'"read"'))) """ + (" FOR SHARE" if lock else ""),
         pid=str(cfg.probe_id),hid=str(cfg.host_id),aid=str(cfg.agent_id),uid=uid,sid=sid,
         now=now,cutoff=now-timedelta(minutes=30))
     if not row:

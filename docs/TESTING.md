@@ -1,5 +1,54 @@
 # 测试方案与实际记录
 
+### 本地控制台与语音复核
+
+Windows PowerShell 5.1 解析 accept.ps1 无错误。Node 24 前端测试 21 项通过，类型检查及独立 console-dist 构建通过。临时 MySQL、Edge、WSL 定向回归 isolated_web_ps --web-ps-local、test_accept_scope、test_command_model、test_model_analysis 使用控制台产物共 30 项通过，33.61 秒。首次 pytest 退出清理旧 pytest-current 时权限不足，改用独立 basetemp 复测，未修改权限。Edge 浏览器中文离线引擎报告 unavailable，Windows 本地合成中文识别回填通过，无自动提交。五种真实命令均返回 0。持久实例有正在运行的验收会话，未中断或并行启动第二个控制台。真人识别未通过，未调用千问。
+
+### M4.5 持久实例准备（2026-12-23）
+
+普通用户 Windows PowerShell 5.1 执行 deploy/accept.ps1（不加 -Live），前端类型检查与构建通过，Trend 分包仍有体积提示。Docker Desktop 本地锁定 MySQL 8.4、回环 HTTPS、Edge、Ubantu2 非 root 采样与 ps -ef、入口日志唯一关联、本地五轮 SSE、503 和恢复通过。重启发现 Agent 新 run_id 不能重置 last_heartbeat_seq，已从同一 Agent 读取上次序号，直接重跑同一 Python smoke 入口成功。复用原卷、账号、Agent、探针，告警 #3 实际生成的基础预览符合授权，累计预占 0/7。停机缺测与中断的 #2 留存。
+
+后台 pytest 定向运行 test_accept_scope、test_model_analysis、test_command_model 共 28 通过，1 个需独立测试库夹具的用例跳过。已检查 Windows System.Speech 存在 zh-CN。未运行 -Live，未验证本次供应商响应、真实麦克风或在线诊断质量。
+
+### 第 4 次 Web 单题已由作者验收，禁止重放
+
+作者执行 web-ps.ps1 -Live，报告 04 Web match，list_processes，tools_indexed，469 ms，估算 0.0007704 元。累计 4/60 次、0.0030852/1 元，与前 3 次累计相加一致。Edge qwen WSL /usr/bin/ps -ef exit=0 rows=35，1 passed in 26.93s。核对固定合成题“列出所有进程。”、千问工具解析、租约、WSL 执行桥及 Edge 断言后，确认隔离 Web 闭环通过。证据来自作者终端与代码，当前进程只读访问私有账本遭 WinError 5，未独立读取账本行，未改权限、重建或重试。第 1 次 invalid 和第 3 次 mismatch 保留，Essentials 继续暂停。剩余预算不构成授权。以下旧待办以此更正为准。
+
+<a id="mysql125"></a>
+## 2026-12-22 隔离 MySQL 退出码 125 排查
+
+修复后在 backend 使用项目 Python 运行 `-B -m pytest -p no:cacheprovider --isolated-mysql --mysql-faults -q -rs --tb=short`，205 项通过（80.56 秒）。另跑新增 tests/test_mysql_fixture.py，7 项通过（11.37 秒）。用无效 tmpfs 选项再次验证新版诊断，输出完整 125 多行错误和排查建议。Windows PowerShell 5.1、PowerShell 7 分别运行 `.\deploy\web-ps.ps1`，各 1 项通过（17.81 秒、16.82 秒）。Edge 模拟模型，真实回环 HTTPS、临时 MySQL 和 WSL Ubuntu ps -ef，退出 0，分别 35、34 行。结束后无本夹具容器残留，未启用 -Live。
+
+Windows、Docker Desktop Linux 引擎 29.7.2、compose.yaml 锁定的 MySQL 8.4 镜像，禁止拉取。原始夹具使用当前测试进程的临时目录、只读目录和文件两处 bind、512 MiB 数据 tmpfs、1 GiB 容器上限以及动态 127.0.0.1 端口。捕获完整 docker run 输出时退出 0，stderr 为空。容器内 mysql 身份可读取两个测试密码文件和初始化 SQL，实际端口仅绑定回环。旧版 Windows PowerShell 5.1 模拟 Web 测试也通过。Docker Desktop 同样在成功运行时输出 hostPathOfVolume 警告，不能据此诊断先前失败。
+
+仅在临时探针中将初始化文件挂到已有目录可触发 125，stderr 包含 error mounting 和 not a directory；另将 tmpfs 容量改为无效值同样触发 125，stderr 包含 data=mode=1777,size=invalid 和 invalid argument。两例均为主动注入。没有取得作者原失败当次的 stderr，历史根因未确定。旧版 subprocess 捕获 stderr 后只抛出 CalledProcessError，pytest 默认摘要只展示命令和返回码，导致诊断信息缺失。
+
+现将三个新生成的测试文件通过 docker exec -i 从内存以 tar 传到独立 1 MiB tmpfs，准备完成后执行锁定镜像原入口。宿主临时文件仍供本机客户端使用。无宿主机挂载，无数据库持久卷。夹具按阶段报告错误和脱敏多行 stderr，SQL 客户端异常隐藏语句。七项专项测试覆盖凭据传输白名单、缺失或空文件、错误分类、脱敏、容器内 tmpfs 及无绑定挂载。测试仅停止本次启动的临时容器。
+
+## 第 3 次业务复核后的 Web 联调
+
+2026-12-22。backend 隔离 MySQL 常规回归 198 通过、7 项故障注入未启用。覆盖危险问句、额外参数、无主机授权的操作员、已有主机授权但无命令角色的观察者、模型等待时撤权、第四名额竞争及中断后不可重入。前端 npm run build 成功，既有趋势图分块超过 500 kB 提示保留，npm test 9 项通过。
+
+Edge desktop 和 390 像素宽度下，模拟模型模式运行回环 HTTPS、临时 MySQL、Agent 领取回传与 WSL Ubuntu 真实命令。另用 tests/isolated_web_ps.py --web-ps-local 验证本地模式拒绝管道、真实执行（35 条、退出 0）、条数追问及模拟延迟能力检测后取消。Edge 实测 zh-CN processLocally 能力 unavailable，未开启麦克风。Windows PowerShell 5.1 System.Speech zh-CN 内存合成「列出所有进程」并以三条固定语法识别成功（单例置信度 0.983），仅可行性测试，未接入 Web，未验证真人口音。真实模型 Web 单题尚待本人操作。
+
+## M4.3 首项 · 2026-12-22
+
+独立审查后补充复验。backend 使用 --isolated-mysql -q -s tests/isolated_ps.py tests/test_fixed_ps.py tests/test_runtime_reads.py tests/test_qwen_trial.py，67 通过，19.26 秒。新版通过 runtime_reader.poll 和 poll_once 领取、回传，HTTP 由测试进程内 ASGI 转接。WSL 默认低权限用户两次实际返回 40 行和 36 行，退出 0，未截断。前者直接使用中文固定意图，后者走合成模型提议和一次性消费。新增旧快照拒绝、重复派发拒绝。未调用真实模型。以下为修正前基线。
+
+获准启动 Docker Desktop 后补跑 0010 隔离回归，191 通过、7 项故障注入未开。新增 0011 后在 backend 执行 `.\.venv\Scripts\python.exe -B -m pytest -p no:cacheprovider --isolated-mysql -q -rs --tb=short --mysql-faults`，201 通过，含故障注入，76.79 秒。Windows Agent 测试 81 通过、11 跳过。PowerShell 5.1 和 7 的 Check 均通过。
+
+backend 同命令去掉 --mysql-faults，追加 -s tests/isolated_ps.py，2 通过。合成模型响应、隔离 MySQL、ASGI 进程内请求、WSL Ubuntu UID 1000 实际执行 /usr/bin/ps -ef，退出 0，34 条 PID/PPID，未截断。联调用测试客户端领取及回传，未验证独立长驻 Agent 跨机 HTTPS、Web 页面或真实模型三题。真实复核记录以作者反馈为准，测试账本数字不计入真实用量。
+
+## M4.2 ReviewOne 安全回归
+
+backend 下执行 `.\.venv\Scripts\python.exe -B -m pytest -p no:cacheprovider -q tests/test_qwen_trial.py --tb=short`，60 项通过。临时 SQLite 与本地 TLS 验证带序号和无序号响应、请求仅一次、审核与预占同时落盘、并发争抢、失败保护、拒绝错误账本及敏感信息不落盘。Windows PowerShell 5.1 和 PowerShell 7 的 ParseFile 均为零错误，Check 均退出 0，未发送 HTTP。本人第二次真实调用待验证。
+
+同环境加 --isolated-mysql 运行后端全套，135 通过，63 项在临时 MySQL 初始化时报错。dockerDesktopLinuxEngine 管道不存在，Docker Desktop 状态不可用。未启动原服务或连接原库。专项测试独立于 MySQL，全套回归待引擎可用后补跑。
+
+## M4.2 千问首条 invalid 复验
+
+详见[真实反馈、离线对照与独立审查](reviews/M4.2-qwen.md)。backend 下运行 `.\.venv\Scripts\python.exe -B -m pytest -p no:cacheprovider --isolated-mysql -q -rs --tb=short`，174 通过、7 项故障注入未启用，38.42 秒。两个 PowerShell 版本对新域名 Check 通过。未调用真实模型，未读取或修改原账本。
+
 ## M3.2 · 2026-12-20
 
 [真实容器与浏览器验证、命令及独立审查](reviews/M3.2.md)。后端 71 通过 7 跳过、迁移和容器联调各 1 通过，Windows Agent 54 通过 6 跳过、WSL2 60 通过，前端 5 通过且构建成功。实机文件权限部署未测。
@@ -407,3 +456,136 @@ agent 目录执行 `.\.venv\Scripts\python.exe -B -m pytest -q -rs -p no:cachepr
 ## M3.5 与 M3 全阶段审核 · 2026-12-20
 
 [专项联调及截图](reviews/M3.5.md) · [全阶段矩阵、命令与限制](reviews/M3.md)。后端 77 通过、7 跳过，WSL2 Agent 90 通过，Windows Agent 79 通过、11 跳过，前端 9 通过并构建成功。四套迁移保护、四套回环 HTTPS 浏览器联调独立通过。一次性容器真实退出，打开浏览器前首次写入一条，重放新增零条。原库未连接。
+
+## M4.0 单问申请校验 · 2026-12-21
+
+[复验命令、逐步耗时与审查](reviews/M4.0.md)。Windows 项目 Python 3.12.13，30 项通过。A10-5 仅覆盖离线本地回放，合成输入共五次申请。未连接原库、未调用模型、无外发。未执行前端、迁移、真实授权或全链路验收。
+
+## M4.1 本地取证 · 2026-12-21
+
+[隔离验证、复测与独立审查](reviews/M4.1.md)。一次性 MySQL 后端 106 通过、7 个故障注入跳过，前端 9 通过，类型检查和构建通过。独立 HTTPS、WSL2、日志读取器与 Edge 套件 1 通过，含独立会话并发撤权、单主机自动进入与多主机澄清。原库未连接，无模型调用。
+
+## 课程选题三验收口径
+
+以 [C01～C08](PRD.md#course) 逐项记录环境、目标身份、真实输入、命令、时间、退出状态、输出保护和复验步骤。离线关键词、协议夹具、真实 LLM、真实 Agent 命令、真人中文转写分别记。原 M3 进程清单不能证明 ps -ef 已执行。现阶段课程八项均未整体通过，真实模型和语音保持未测。
+
+## M4.2 离线与协议夹具 · 2026-12-21
+
+[独立审查、脚本、证据及限制](reviews/M4.2.md)。常规后端 131 通过、7 个故障注入跳过，前端 9 通过并构建成功。M4.1 独立回归 1 通过，M4.2 独立套件 1 通过。实测回环 503、WSL2 采样、双权限、撤权和并发一次确认。兼容接口为本机测试服务，未调用真实模型、执行课程系统命令或采集语音。
+
+## M4.2 北京百炼合成题实验准备 · 2026-12-21
+
+Windows PowerShell 7.7，Python 3.12.13，Docker 29.7.2。在 backend 下执行 `.venv\Scripts\python.exe -B -m pytest -p no:cacheprovider --isolated-mysql -q -rs --tb=short`，152 通过、7 跳过（未启用 --mysql-faults），40.36 秒。uv lock --check --offline --no-python-downloads 通过。原库未参与。
+
+[test_qwen_trial.py](../backend/tests/test_qwen_trial.py) 使用临时目录和本地 TLS 服务验证请求白名单、分块响应、重定向、响应上限、异常工具、混合 DNS、并发预占、重启和未结算锁定。仅验证协议和控制逻辑。复核入口到发送的调用链，业务路由没有真实出口，预占提交先于 POST。未验证真实鉴权、返回格式、价格账单、模型质量和本人终端输入体验。
+
+本机 [Plan、Status、Check](labs/M4.2-qwen.md) 实跑。20 题、0/60、0 元。DNS 返回 198.18.0.0/15 特殊地址，预检拒绝，未发送 HTTP，未输入 Key。未改变网络、部署或前端。
+
+### 后续复验 · Windows PowerShell 5.1 与 PowerShell 7
+
+作者切换 Redir-Host 后，本机 Windows PowerShell 5.1.26100.10248（代码页 936）直接运行原脚本复现 ParserError。Parser.ParseFile 报 9 处错误，严格 UTF-8 解码后 ParseInput 零错误。无 BOM 导致中文误解码，破坏 throw 字符串的结束引号，后续 Python 入口被当作 PowerShell 语法解析。仅在文件头增加 EF BB BF，后续字节比对相同。
+
+修复后 powershell.exe 5.1.26100.10248 和 pwsh.exe 7.7.0 的 ParseFile 均为零错误。两者分别用 `-NoProfile -NonInteractive -File .\deploy\qwen-trial.ps1 -Mode Check` 实测公网 DNS、对端地址和 TLS 校验通过，Plan、Status 也均退出 0。未发送 HTTP，未读取真实密钥，0/60、0 元。backend 下执行 `.\.venv\Scripts\python.exe -B -m pytest -p no:cacheprovider -q tests/test_qwen_trial.py --tb=short`，22 项通过，含新增编码保护。未运行真实 One 或 Run。
+
+
+## M4.3 本地五命令与 M4.4 离线输入
+
+[回归步骤与审查](reviews/M4.3-local.md)。Windows PowerShell 5.1 运行 deploy/web-ps.ps1 -Local，最终 1 passed in 30.49s。Python 3.12 隔离 MySQL --mysql-faults 214 通过，新增撤权与跨类型断言后 tests/test_fixed_ps.py 3 通过。Windows Agent 82 通过 11 跳过。Node 24.24.0 前端构建通过，趋势图分包超过 500 kB 的警告仍在，Vitest 9 通过。
+
+
+## M4.4 单实例诊断会话
+
+[实测步骤与风险复核](reviews/M4.4.md)。Windows PowerShell 5.1、Python 3.12、Node 24.24.0、Edge、Docker 与 WSL。pytest 使用新建临时目录。回环 HTTPS 测试使用自有 CA 或 Edge 固定公钥。未调用付费模型或打开真人麦克风。
+
+- 隔离 MySQL --mysql-faults 214 passed in 71.93s，含命令取消幂等、迟到拒绝、取消和提交并发。
+- 前端构建通过，趋势图分包仍超过 500 kB。6 个测试文件共 17 项通过，包括逐字节拆包、错轮、取消和缺少结束事件。
+- tests/isolated_assistant.py 最终 1 passed in 38.56s。真实 HTTP 503、入口日志、WSL 采样和本机协议夹具。验证角色、引用、日志同意、实际步骤流、连续追问、并发、断流、取消、停用与切主机。首次试验的锁等待和测试证书错误见审查记录。截图 output/previews/assistant/stream-1440.png 和 stream-390.png。
+- deploy/web-ps.ps1 -Local 1 passed in 29.28s。合成语音与真实 WSL 五命令均通过，主机详情助手固定目标且清空上个页面会话。
+
+
+## M4.5 复审与基础部署验证
+
+Windows PowerShell 5.1，Python 3.12，Docker Desktop Linux 引擎与锁定 MySQL 8.4，Edge、WSL Ubantu2 和 Ubuntu，Node 24.24.0。后端在 backend 下用项目虚拟环境运行 python -B -m pytest -p no:cacheprovider --isolated-mysql，各专项独立启动全新临时库。脚本从项目根目录执行。详见[独立审查](reviews/M4.5.md)。
+
+| 实际验证 | 结果 |
+|---|---|
+| --mysql-faults -q | 222 passed in 79.59s |
+| tests/isolated_m4_migration.py | 1 passed in 11.99s，分级迁移回退与历史保护 |
+| tests/isolated_assistant.py | 1 passed in 38.89s，采样期间同账号停用、两轮禁止日志、千问格式回环双工具、Edge 断流和取消 |
+| tests/isolated_evidence.py | 1 passed in 28.84s，含撤权与原始回查 |
+| tests/isolated_web_ps.py --web-ps-local | 1 passed in 35.27s，合成转写、真实五命令及弹窗目标复核 |
+| agent 项目 python -B -m pytest -p no:cacheprovider -q | Windows 86 通过、11 跳过，WSL Ubantu2 97 通过 |
+| frontend npm run build 与 npm test | 构建成功，趋势图分包大于 500 kB 警告仍在，6 文件 17 项通过 |
+| Node --check 及两种未捕获异常合成哨兵 | 全部 CJS 语法通过，未捕获异常和 Promise 拒绝均只输出固定位置 |
+| deploy/experience.ps1 -Smoke | 1 passed in 50.07s，独立 Edge、真实 ps、五轮 SSE、告警前后对比、拒绝日志、真实 503→200、回收与父进程环境恢复 |
+
+真实付费调用新增 0 次。未访问真实账本。原 M4.4 回归入口会刷新 output/previews/assistant/stream-* 和 output/previews/commands/local-* 脱敏预览，沿用原有文件名。未提交截图。
+
+### M4.5 人工反馈回归
+
+同上 Windows、WSL、Edge 和隔离 MySQL 环境。为避开已有 pytest 临时目录访问冲突，每组使用独立 TEMP/TMP。
+
+- frontend 下 npm run build 通过（Trend 约 510 kB 的既有分块警告），npm test 19 通过。含静音、弱音、延迟起声、裁剪和格式边界。
+- backend 下项目虚拟环境 python -B -m pytest -p no:cacheprovider --isolated-mysql --mysql-faults 共 237 通过，72.65 秒。随后细化 weak/no_match 断言，重跑 tests/test_fixed_ps.py tests/test_course_stream.py 共 18 通过。模拟 HTTPS 对端须在客户端收到首段后才发后段，单字节分片、错模型、换 ID、截断和错误后继续输入等均覆盖。
+- 同一隔离参数单跑 tests/isolated_web_ps.py --web-ps-local 通过，33.07 秒。Edge 合成中文经 Windows 本机识别，未自动发送。WSL ps、df、free、ss、uptime 各返回 35、20、1、7、1 行，退出码 0。验证追问、拒绝、菜单和时区。tests/isolated_assistant.py 通过，37.04 秒，含中断、撤销上下文和危险请求。预览保存在本机 output/previews 下 assistant 与 commands 的 ux-*.png。
+- 根目录 Windows PowerShell 5.1 执行 .\deploy\experience.ps1 -Smoke 通过，55.12 秒。真实回环 503 → 200、日志拒绝、五轮 SSE、四次探测零缺测。早一轮直接冒烟也是四次零缺测。未测长期休眠、物理麦克风、真人、线上模型及供应商流式响应。本轮新增真实模型请求 0，新增费用 0。
+
+### M4.5 集中入口隔离回归
+
+Windows PowerShell 5.1、Python 3.12、Node 24、Edge、WSL2 非 root、独立 Docker MySQL 8.4。部署脚本均在项目根目录执行。
+
+- .\deploy\qwen-trial.ps1 -Mode Check 公网地址、TLS 通过，未向模型接口发送 HTTP 请求。Windows 拒绝开发进程只读打开原账本，未调整权限，历史数据仍以作者提供的记录为准。
+- backend 下项目虚拟环境 python -B -m pytest -p no:cacheprovider --isolated-mysql --mysql-faults 共 244 通过，72.95 秒。包括临时账本完整八次、拒绝第九次、原暂停和并发竞争、异常保留预占、模拟 h11 增量、语音跨会话与过时识别。frontend 生产构建与 npm test 19 通过，Trend 分块警告仍在。
+- .\deploy\experience.ps1 -Rehearse 八项彩排 1 通过，41.26 秒。模拟模型、合成中文流、Windows 本地识别和浏览器自动确认仅走演练分支。五种命令由 WSL 实际执行，网页核对退出码 0，诊断使用隔离真实回环 503，另以合成增量模拟第七题。未读取密钥。此前仅前七项的演练记录由本次覆盖。
+- .\deploy\experience.ps1 -Smoke 常规离线部署回归 1 通过，56.96 秒。Edge、WSL、日志拒绝、五轮本地 SSE 和 503 恢复正常，4 次检查无缺测。仅验证本机部署链路。
+- 本轮未执行 -Course，新增付费请求 0。待作者使用日常控制台完成真实账本核验、隐藏输入、真实供应商返回、真人语音和报告复核。操作见[手册](labs/M4.5-course.md)。
+
+M4.5 账本访问排障。Windows PowerShell 5.1 与 Python 3.12.13 均以普通 LIYU\sxl-0 身份运行。项目和 .local 可读，从 qwen-m42 开始列目录和查询所有者、DACL 均返回拒绝访问。Python lstat 在连接前失败，直接 SQLite mode=ro 也不能打开。未发现 Python 或 sqlite3 常驻进程；Restart Manager 查询返回 5，不能排除占用。未更改权限。独立 LedgerCheck 在原路径返回 2，未读取实际记录。在 backend 下运行 python -I -B -X utf8 -m pytest -p no:cacheprovider -q tests/test_course_run.py tests/test_qwen_trial.py，75 通过，使用临时账本与离线连接，无 MySQL 或真实模型。
+
+### M4.5 正式入口依赖核对
+
+项目 Python 3.12 隔离导入 app.main，在审计钩子中拒绝打开历史实验文件、连接 SQLite 和网络。应用路由注册及 OpenAPI 枚举通过，未加载 app.course* 或 app.qwen_trial，未注入 course、ps_selector。正式默认策略 offline-v1、费用上限 0。该检查只验证导入和路由，不代表 MySQL 就绪或千问可用。现有真实千问记录属于独立实验。作者要求保留历史并暂缓该入口。
+
+### 正式命令助手 · 首轮隔离验证
+
+Windows PowerShell、Node 24、Python 3.12、Edge、Docker Desktop 临时 MySQL 8.4 与 WSL Ubuntu。未使用原数据库、真实模型、用户密钥或历史实验账本。仅核对 backend 下 python -m app --help 和缺项拒绝路径。交互式真实密钥及常规服务长期运行待验收。
+
+- 前端 npm.cmd run build 通过，Trend 仍有约 510 kB 分块警告。npm.cmd test 19 通过。
+- 在 backend 下用虚拟环境执行 python -B -m pytest -p no:cacheprovider --isolated-mysql --ignore=tests/test_qwen_trial.py --ignore=tests/test_course_run.py。179 通过，7 项数据库故障注入未选用。早期专项测试的重复状态清理产生 KeyError，修正夹具后专项 16 通过，后续扩展合并到上述回归。
+- 同一隔离参数指定 tests/isolated_command_model.py -s，最终 1 通过，38.39 秒。真实 Edge → 正式 API → 仅回环 HTTPS 的模拟模型 → 用户确认按钮自动化 → 已授权低权 WSL 命令 → Web。uptime、df -h、free -h、ss -tuln、ps -ef 均退出 0，分别 1、20、1、7、37 行。前四个为自由中文样例，最后一个为合成中文经过 Windows 离线引擎。模拟服务按关键词返回结构化提议，只验证协议和业务联通，不能说明千问准确率或真人语音成功率。
+- 覆盖未授权和未同意、非法参数和工具、过期与并发消费、撤销、拒绝重放、超时计费与重新加载配置不重置次数。不包括真实供应商账单、跨多个物理实例计费或高并发压测。
+
+### 正式诊断第二步 · 隔离验收记录
+
+Windows、Node 24、Python 3.12、Edge、临时 Docker MySQL 8.4、WSL Linux。项目虚拟环境在 backend 下执行 python -B -m pytest -p no:cacheprovider --isolated-mysql --ignore=tests/test_qwen_trial.py --ignore=tests/test_course_run.py，192 通过，7 项数据库故障注入按范围跳过，45.80 秒。前端 npm.cmd run build 及 npm.cmd test 20 通过，原有 Trend 分块警告仍在。后端 --help 显示新增开关，单独启用诊断但缺少账号与费用限制时拒绝启动。
+
+- 上述隔离参数单独运行 tests/isolated_assistant.py -s，1 通过，52.50 秒。Edge 真实网页、回环 503 和证据回查，模型由本机 HTTPS 夹具发送分段 SSE。确认首段显示时尚无终帧；回查 E2 对应最终检查；追问仅在勾选后包含前文与 CPU、内存；取消第三次生成后不保留片段。已验证篡改预览、伪造历史、跨账号、取消先到拒绝，连接完成后撤销策略时模型端未收到 HTTP 请求。脱敏预览 output/previews/assistant/model-analysis-390.png 仅本机保留。
+- 同参数单跑 tests/isolated_command_model.py -s，1 通过，36.86 秒。共用费用控制改动后真实 WSL uptime、df、free、ss、ps 均退出 0，分别返回 1、20、1、6、36 行。模型模拟，中文语音为合成音。另测命令在发送前撤权不发包。
+- 供应商真实请求 0，新增费用 0。未连接原数据库或历史实验账本。未验证线上模型实际支持率、真人收音、长期运行、独立持久部署。短时本机协议联调不能替代上述验收。
+
+### 固定本机控制台
+
+真实 Chrome 多尺寸、Edge 状态回归、临时 MySQL 引导及五条 WSL 命令的结果和限制见专项记录。 [专项记录](reviews/Portal.md)
+
+[助手独立滚动与真实命令回归](reviews/Portal.md#运维助手二次调整)完成。
+
+### 本机中文自由听写
+
+Windows PowerShell 5.1 合成非口令中文“今天天气很好我们去公园散步”经本机听写得到原文，标记需核对。Edge 合成麦克风验证追加且不自动发送，隔离 MySQL 与 WSL 命令、边界及授权测试通过。前端构建与 21 项测试通过。真人麦克风准确度未验收。
+
+### SenseVoice 本机识别
+
+i7-13700H。相同 Windows 中文合成音频，8 条自由听写逐字一致数，SenseVoice 8，Windows 5。示例“我想知道哪些端口正在监听”，Windows 把“监听”写为“舰艇”。热推理 48～63 毫秒，独立进程一次含校验与加载约 1.79 秒。非真人准确率。前端 22 项及构建通过。隔离 Edge、WSL、临时 MySQL 与语音边界、授权共 5 项通过。安装脚本在已有资源上复验，未实测全新机器。
+
+
+### 千问工具选择
+
+Windows PowerShell 5.1 脚本解析通过。Node 24 前端构建和 22 项测试通过。临时 MySQL 下 test_command_model、test_accept_scope、test_portal 共 18 项通过。isolated_command_model 单独通过，详见 [复核](reviews/Portal.md#千问工具选择)。
+
+### 网页模型配置
+
+前端 npm run build 和 npm test（22 项）通过。后端使用 --isolated-mysql 和独立临时目录，test_command_model、test_accept_scope、test_portal、test_model_analysis 共 31 项通过。isolated_models.py 和 isolated_command_model.py 各单独通过一项。详见[安全复核](reviews/Model-center.md)。
+
+### 模型配置页面一致性复测
+
+移除单页 1110px 限宽，采用工作台共享内容区和正文字号。Node 24 构建、22 项前端测试及 isolated_models.py 通过。Edge 在 1920、2560、1366、1024、390 宽度检查内容对齐和横向溢出，人工检查 1920 深色和 390 浅色截图。18443 全新 Chrome 会话未添加证书豁免，返回 secure，实际证书与项目证书匹配，加载修订后的静态资源。用户日常 Chrome 显示红色警告，原因未确认，禁止据新会话结论输入敏感信息。

@@ -8,7 +8,7 @@ import httpx
 
 def poll_once(http, identity, kind, adapter, *, source=None, result_path="result"):
     """仅在后端接受回传时返回 True。网络重试复用整份回传，不重复读取。"""
-    if result_path not in ("result", "container-result", "process-result", "service-result", "log-page"):
+    if result_path not in ("result", "container-result", "process-result", "service-result", "log-page", "ps-result","system-result"):
         raise ValueError("invalid result endpoint")
     headers = {"Authorization": "Bearer " + identity["token"]}
     selection = {"type": kind}
@@ -43,6 +43,13 @@ def poll_once(http, identity, kind, adapter, *, source=None, result_path="result
         try:
             response = http.post(f"agent/read-requests/{rid}/{result_path}", content=content,
                                  headers={**headers, "Content-Type": "application/json"})
+            # 发起账号撤权仅终止这一项读取，Agent 身份失效仍走原有拒绝路径。
+            if response.status_code == 403 and result_path in ("ps-result","system-result") and len(response.content)<1024:
+                try:
+                    if response.json()["error"]["code"]=="runtime_denied":
+                        return False
+                except (ValueError, KeyError, TypeError):
+                    pass
             if response.status_code == 409:
                 return False
             response.raise_for_status()

@@ -1,3 +1,4 @@
+const fail=require('./safe.cjs')
 // 独立 HTTPS 站点，凭证只走父进程管道。
 const {chromium,expect}=require('@playwright/test')
 const fs=require('node:fs')
@@ -50,9 +51,10 @@ async function run(){
     await expect(rows.last()).toContainText('已有唯一匹配记录')
     await rows.last().getByRole('link',{name:'事件 #1 · 触发'}).click()
     await expect(page).toHaveURL(/alerts\?aid=1/)
+    await page.getByRole('button',{name:'用户菜单'}).click()
     await button('退出登录').click()
     await expect(button('登录')).toBeVisible()
     await page.context().close()
   }finally{await browser.close()}
 }
-run().catch(err=>{console.error(err.name,err.message.slice(0,450));process.exitCode=1})
+run().catch(fail)

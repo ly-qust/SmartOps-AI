@@ -1,3 +1,4 @@
+const fail=require('./safe.cjs')
 // 仅回环临时服务，证书公钥限定为项目测试证书。
 const {chromium,expect}=require('@playwright/test')
 const fs=require('node:fs')
@@ -45,4 +46,4 @@ async function run(){
     await expect(panel).toContainText('已授权范围内未找到容器')
   }finally{await browser.close()}
 }
-run().catch(e=>{console.error(e.name,e.message.slice(0,190));process.exitCode=1})
+run().catch(fail)

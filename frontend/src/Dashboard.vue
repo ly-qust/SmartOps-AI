@@ -11,9 +11,15 @@ import Runtime from './Runtime.vue'
 import LogCenter from './LogCenter.vue'
 import {loadSnapshot} from './runtime'
 import Fleet from './Fleet.vue'
+const CommandAssistant=defineAsyncComponent(()=>import('./CommandAssistant.vue'))
+const sections=computed(()=>host.value?.agent_id&&!host.value.archived_at&&!refreshError.value?
+  [['exits','退出事件'],['containers','容器'],['runtime','进程与服务'],['asset','资产信息']]:[['asset','资产信息']])
+function jump(id:string){document.getElementById(id)?.scrollIntoView({block:'start'})}
+const drawerHost=ref('')
 const Trend = defineAsyncComponent(() => import('./Trend.vue'))
 
 const auth = useSession(), route = useRoute(), router = useRouter()
+watch(()=>route.fullPath,()=>{drawerHost.value=''})
 const logCenter=ref<InstanceType<typeof LogCenter>>()
 const canReadLog=(kind:string,target:string)=>!!logCenter.value?.canRead(kind,target)
 function openLog(kind:string,target:string,at?:string|null){logCenter.value?.open(kind,target,at)}
@@ -25,9 +31,11 @@ const list = computed(()=>route.name==='hosts')
 const archived=computed(()=>route.query.archived==='1' && (list.value||route.name==='detail'))
 const search=ref(''), state=ref(''),group=ref('')
 const groups=computed(()=>[...new Set(hosts.value.map(h=>h.group_name).filter(Boolean))])
+const order=ref("default")
 const filtered=computed(()=>hosts.value.filter(h=>
   (!state.value||h.status===state.value)&&(!group.value||h.group_name===group.value)&&
-  [h.name,h.hostname,h.group_name,h.notes,...(h.tags||[])].join(' ').toLowerCase().includes(search.value.trim().toLowerCase())))
+  [h.name,h.hostname,h.group_name,h.notes,...(h.tags||[])].join(' ').toLowerCase().includes(search.value.trim().toLowerCase())).sort((a,b)=>order.value==='name'?a.name.localeCompare(b.name,'zh-CN'):
+    order.value==='heartbeat'?(b.last_seen_at||'').localeCompare(a.last_seen_at||''):0))
 const selected = computed(()=>String(route.params.id || route.query.host || ''))
 const disk = computed(()=>latest.value?.devices.find(d=>d.kind==='filesystem'))
 function interfaces(point?:Point){
@@ -95,7 +103,8 @@ async function refresh(reset=false, device=network.value, duration=minutes.value
     hosts.value=all
     const counts=await get<typeof overview.value>('overview')
     if(signal.aborted) return
-    if(!id || list.value){
+    if(!id || list.value || route.name==='overview'){
+      lastSuccess.value=new Date().toISOString()
       overview.value=counts;refreshError.value=''
       return
     }
@@ -157,20 +166,23 @@ async function revoke(){
 </script>
 <template>
 <div class="titleRow">
-  <div><h1>{{list?'主机管理':route.name==='overview'?'综合概览':route.name==='monitor'?'实时监控':'主机详情'}}</h1>
-    <span v-if="refreshError" class="muted">主机统计暂不可用</span>
+  <div><h1>{{list?'主机管理':route.name==='overview'?'运维工作台':route.name==='monitor'?'实时监控':'主机详情'}}</h1>
+    <span v-if="route.name==='overview'" class="muted">{{lastSuccess?'更新于 '+localTime(lastSuccess)+' · 15 秒自动刷新':'正在同步授权资源'}}</span>
+    <span v-else-if="refreshError" class="muted">主机统计暂不可用</span>
     <span v-else class="muted">{{overview.total}} 台主机　·　{{overview.online}} 在线　·　{{overview.offline}} 离线　·　{{overview.unknown}} 未知</span></div>
   <div class="actions">
-    <select aria-label="切换主机" v-if="hosts.length&&!list&&!archived" :value="selected||host?.id||hosts[0]?.id" @change="router.push({name:'monitor',params:{id:($event.target as HTMLSelectElement).value}})">
+    <select aria-label="切换主机" v-if="hosts.length&&!list&&!archived&&route.name!=='overview'" :value="selected||host?.id||hosts[0]?.id" @change="router.push({name:'monitor',params:{id:($event.target as HTMLSelectElement).value}})">
       <option v-for="h in hosts" :key="h.id" :value="h.id">{{h.name}}</option>
     </select>
+    <router-link class="ai-link" v-if="route.name==='overview'" to="/assistant">进入运维助手 ↗</router-link>
     <button class="secondary" :disabled="busy" @click="refresh()"><Refresh/>{{busy?'更新中':'刷新'}}</button>
     <button v-if="auth.user?.role==='admin'&&!archived&&(list||!hosts.length)" @click="adding=true;formError=''"><Plus/>添加主机</button>
   </div>
 </div>
-<Fleet v-if="route.name==='overview'&&!refreshError&&hosts.length" :key="auth.user?.csrf" :tick="lastSuccess"/>
+<Fleet v-if="route.name==='overview'&&!refreshError&&lastSuccess" :counts="overview" :key="auth.user?.csrf" :tick="lastSuccess"/>
 <div v-if="list" class="formRow filters">
   <input type="search" v-model="search" aria-label="搜索主机" placeholder="名称、主机名、标签或备注">
+  <select v-model="order" aria-label="主机排序"><option value="default">默认排序</option><option value="name">名称升序</option><option value="heartbeat">最近心跳优先</option></select>
   <select v-model="group" aria-label="筛选分组"><option value="">全部分组</option><option v-for="g in groups" :key="g">{{g}}</option></select>
   <select v-if="!archived" v-model="state" aria-label="筛选状态"><option value="">全部状态</option><option v-for="(s,k) in statuses" :key="k" :value="k">{{s}}</option></select>
   <router-link :to="archived?'/hosts':'/hosts?archived=1'">{{archived?'返回活动主机':'查看归档'}}</router-link>
@@ -186,33 +198,47 @@ async function revoke(){
 <div v-else-if="!hosts.length&&!refreshError" class="notice">暂无可见主机</div>
 <div v-else-if="list && !refreshError" class="box hostList">
   <h3>{{archived?'已归档':'活动主机'}} · {{filtered.length}}</h3>
+  <div class="hostColumns"><span></span><span>主机 / 分组</span><span>环境</span><span>状态</span><span>采集间隔</span><span>上次心跳</span><span>操作</span></div>
   <p v-if="!filtered.length">没有匹配的主机</p>
   <router-link v-for="h in filtered" :key="h.id" :to="'/hosts/'+h.id+(archived?'?archived=1':'')">
     <Monitor/><div><strong>{{h.name}}</strong><p>{{h.group_name||'未分组'}} · {{h.tags?.join(' / ')||'无标签'}}</p></div><span>{{h.scope.toUpperCase()}}</span>
     <span :class="h.status">{{archived?'已归档':statuses[h.status]}}</span><span>{{h.interval_s}} 秒</span>
-    <span>最近心跳　{{time(h.last_seen_at)}}</span><span>查看详情 ›</span>
+    <span>{{time(h.last_seen_at)}}</span><span>查看详情 ›</span>
   </router-link>
 </div>
-<template v-else-if="host">
+<template v-else-if="host&&route.name!=='overview'">
   <section class="box hostBar">
     <div class="server"><Monitor/></div>
     <div><h3>{{host.name}} <span :class="refreshError?'unknown':host.status">{{host.archived_at?'已归档':refreshError?'状态未知':statuses[host.status]}}</span></h3>
     <p>{{host.scope.toUpperCase()}} · {{host.os||(host.archived_at?'绑定已解除':'等待注册')}}<template v-if="route.name==='detail'"> · {{host.hostname||'—'}}</template></p></div>
     <div class="pushed"><p>最近采集 / 接收</p><strong>{{time(latest?.sampled_at)}} / {{time(latest?.received_at)}}</strong></div>
     <div><p>质量 · {{host.interval_s}}s</p><strong :class="fresh==='最新'?'online':'offline'">{{fresh}}</strong></div>
+    <button class="secondary" v-if="host.agent_id&&!host.archived_at&&!refreshError" @click="drawerHost=host.id">主机助手</button>
     <router-link v-if="route.name!=='detail'" :to="'/hosts/'+host.id">主机详情 ›</router-link>
     <template v-else-if="auth.user?.role==='admin'&&!host.archived_at"><button v-if="!host.agent_id" :disabled="submitting" @click="enroll">签发注册码</button>
     <button v-else class="secondary danger" @click="revoke">撤销凭证</button></template>
   </section>
+  <ElDialog v-if="drawerHost===host.id&&host.agent_id&&!host.archived_at&&!refreshError"
+    :model-value="true" title="主机助手" width="min(760px,96vw)" @close="drawerHost=''">
+    <CommandAssistant :key="host.id" :fixed-host="host.id"/>
+  </ElDialog>
   <div v-if="route.name==='detail'" class="notice">主机 UUID　{{host.id}}　 ·　最近心跳 {{time(host.last_seen_at)}}　 ·　运行 {{metric?.uptime_s==null?'—':Math.floor(metric.uptime_s/3600)+' 小时'}}</div>
+  <div class="jump" v-if="route.name==='detail'">
+    <router-link v-if="!host.archived_at" :to="'/monitor/'+host.id">实时监控 ↗</router-link>
+    <button v-for="part in sections" :key="part[0]" class="secondary" @click="jump(part[0])">{{part[1]}}</button>
+  </div>
+  <div id="exits"></div>
   <ContainerExits v-if="route.name==='detail' && host.agent_id && !host.archived_at && !refreshError"
     :key="'exits-'+host.id+host.agent_id+auth.user?.csrf" :host="host.id" :can-read-log="canReadLog" @logs="openLog"/>
+  <div id="containers"></div>
   <Containers v-if="route.name==='detail' && host.agent_id && !host.archived_at && !refreshError"
     :key="host.id+host.agent_id+auth.user?.csrf" :host="host" :can-read-log="canReadLog" @logs="openLog"/>
+  <div id="runtime"></div>
   <Runtime v-if="route.name==='detail' && host.agent_id && !host.archived_at && !refreshError"
     :key="'runtime-'+host.id+host.agent_id+auth.user?.csrf" :load="loadSnapshot.bind(null,host.id)" :can-read-log="canReadLog" @logs="openLog"/>
   <LogCenter v-if="route.name==='detail' && host.agent_id && !host.archived_at && !refreshError"
     :key="'logs-'+host.id+host.agent_id+auth.user?.csrf" ref="logCenter" :host="host.id"/>
+  <div id="asset"></div>
   <Asset v-if="route.name==='detail'" :key="host.id+auth.user?.csrf" :host="host" :point="latest" :failed="!!refreshError" @changed="refresh()"/>
   <div v-if="!latest" class="notice">{{host.archived_at?'归档前没有历史采样':host.agent_id?'已绑定，等待首次采样':'暂无采样，请先注册并运行 Agent。'}}</div>
   <template v-else>
